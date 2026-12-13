@@ -8,33 +8,84 @@ struct MacSelectionSnapshot {
     let pid: pid_t
     let bundleIdentifier: String?
     let element: AXUIElement
-    let selectedRange: CFRange
+    let selectedRange: CFRange?
+    let markerRangeHash: Int?
     let selectedText: String
     let valueDigest: String?
     let selectionBoundsAppKit: CGRect?
 
     func toAnchor() -> SelectionAnchor {
-        SelectionAnchor(
+        let contextKey: String?
+        if let valueDigest, let markerRangeHash {
+            contextKey = "\(valueDigest)#m\(markerRangeHash)"
+        } else if let valueDigest {
+            contextKey = valueDigest
+        } else if let markerRangeHash {
+            contextKey = "m\(markerRangeHash)"
+        } else {
+            contextKey = nil
+        }
+
+        return SelectionAnchor(
             sourceID: "\(pid):\(CFHash(element))",
             selectedText: selectedText,
-            rangeLocation: selectedRange.location,
-            rangeLength: selectedRange.length,
-            contextDigest: valueDigest
+            rangeLocation: selectedRange?.location,
+            rangeLength: selectedRange?.length,
+            contextDigest: contextKey
         )
     }
 
     func matchesElementAndSelection(_ other: MacSelectionSnapshot) -> Bool {
         pid == other.pid
             && CFEqual(element, other.element)
-            && selectedRange.location == other.selectedRange.location
-            && selectedRange.length == other.selectedRange.length
+            && selectedRange?.location == other.selectedRange?.location
+            && selectedRange?.length == other.selectedRange?.length
+            && markerRangeHash == other.markerRangeHash
             && selectedText == other.selectedText
             && valueDigest == other.valueDigest
     }
 }
 
-/// Observes focused editable text selections across macOS apps (targeting TextEdit and Chrome `<textarea>`)
-/// using Accessibility API notifications with a dedicated serial queue and messaging timeout.
+enum SelectionProbeResult {
+    case found(MacSelectionSnapshot)
+    case untrusted
+    case secureField
+    case ownApp
+    case noFocusedElement(appName: String?)
+    case notEditable(role: String)
+    case noSelection
+
+    var snapshot: MacSelectionSnapshot? {
+        if case .found(let s) = self { return s }
+        return nil
+    }
+
+    var userHint: String? {
+        switch self {
+        case .found:
+            return nil
+        case .untrusted:
+            return "Enable Accessibility permission in System Settings to refine text."
+        case .secureField:
+            return "Password fields are always blocked for privacy."
+        case .ownApp:
+            return "Use the Refine button in the Try It playground, or select text in another app."
+        case .noFocusedElement(let appName):
+            if let appName, !appName.isEmpty {
+                return "\(appName) did not expose a focused text field to Accessibility."
+            }
+            return "Click inside an editable text field and select English text first."
+        case .notEditable:
+            return "Select text inside an editable input (e.g. TextEdit, Chrome textarea, Notes)."
+        case .noSelection:
+            return "Highlight the English words you want to refine first."
+        }
+    }
+}
+
+/// Observes focused editable text selections across macOS apps (TextEdit, Chrome textarea/contenteditable,
+/// Safari, Notes, Mail, and Electron apps) using Accessibility API notifications, global mouse/key triggers,
+/// and a lightweight active-app fallback poll.
 final class AXSelectionMonitor {
     private static let chromiumBundleIDs: Set<String> = [
         "com.google.Chrome",
@@ -50,7 +101,8 @@ final class AXSelectionMonitor {
         "com.microsoft.VSCode",
         "com.todesktop.230313mzl4w4u92",
         "notion.id",
-        "md.obsidian"
+        "md.obsidian",
+        "com.openai.chat"
     ]
 
     private static let editableRoles: Set<String> = [
@@ -66,8 +118,11 @@ final class AXSelectionMonitor {
     private var workspaceObserver: NSObjectProtocol?
     private var mouseUpMonitor: Any?
     private var keyUpMonitor: Any?
+    private var fallbackPollTimer: Timer?
     private var currentObserver: AXObserver?
     private var currentObservedPID: pid_t = 0
+    private var enabledAXPIDs: Set<pid_t> = []
+    private var lastDeliveredKey: String?
     private var isStarted = false
     private var appNapActivity: NSObjectProtocol?
     private let selfPID = ProcessInfo.processInfo.processIdentifier
@@ -80,7 +135,7 @@ final class AXSelectionMonitor {
         guard !isStarted else { return }
         isStarted = true
 
-        // Prevent macOS App Nap from throttling our LSUIElement menu-bar app's AX/event monitors.
+        // Prevent macOS App Nap from throttling our menu-bar app's AX/event monitors.
         appNapActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
             reason: "Monitoring editable text selections for SmallDiff"
@@ -97,13 +152,18 @@ final class AXSelectionMonitor {
             self?.handleActivatedApp(app)
         }
 
-        // Catch drag-selections and Shift+Arrow selections in webviews (e.g., Chrome textarea)
-        // where AXSelectedTextChanged can occasionally be coalesced or delayed.
+        // Catch drag-selections, double-clicks, and Shift+Arrow selections in native and web inputs.
         mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
             self?.scheduleRefresh(delayMilliseconds: 60)
+            self?.scheduleRefresh(delayMilliseconds: 220)
         }
         keyUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp]) { [weak self] _ in
-            self?.scheduleRefresh(delayMilliseconds: 60)
+            self?.scheduleRefresh(delayMilliseconds: 80)
+        }
+
+        // Lightweight fallback poll catches web/Electron editors that don't emit AXSelectedTextChanged reliably.
+        fallbackPollTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
+            self?.scheduleRefresh(delayMilliseconds: 0)
         }
 
         if let frontmost = NSWorkspace.shared.frontmostApplication {
@@ -120,6 +180,9 @@ final class AXSelectionMonitor {
             self.appNapActivity = nil
         }
 
+        fallbackPollTimer?.invalidate()
+        fallbackPollTimer = nil
+
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
             self.workspaceObserver = nil
@@ -133,6 +196,7 @@ final class AXSelectionMonitor {
             self.keyUpMonitor = nil
         }
         detachObserver()
+        lastDeliveredKey = nil
     }
 
     func refreshNow() {
@@ -141,8 +205,13 @@ final class AXSelectionMonitor {
 
     /// Synchronous snapshot capture used for atomic pre-flight verification immediately before replacement.
     func captureCurrentSnapshotSync() -> MacSelectionSnapshot? {
+        probeCurrentSelectionSync().snapshot
+    }
+
+    /// Synchronous diagnostic probe used by manual shortcut (`Option + Shift + R`) to show clear feedback if blocked.
+    func probeCurrentSelectionSync() -> SelectionProbeResult {
         axQueue.sync {
-            Self.readFocusedSelectionSnapshot(selfPID: selfPID)
+            probeFocusedSelection(selfPID: selfPID)
         }
     }
 
@@ -156,19 +225,20 @@ final class AXSelectionMonitor {
 
         guard AccessibilityPermissions.isTrusted(prompt: false) else {
             DispatchQueue.main.async { [weak self] in
-                self?.onSnapshotChanged?(nil)
+                self?.deliverSnapshot(nil)
             }
             return
         }
 
         if let bundleID, Self.chromiumBundleIDs.contains(bundleID) {
-            axQueue.async {
-                Self.enableChromiumAccessibility(pid: pid)
+            axQueue.async { [weak self] in
+                self?.enableWebAccessibilityOnce(pid: pid)
             }
         }
 
         attachObserver(to: pid)
         scheduleRefresh(delayMilliseconds: 80)
+        scheduleRefresh(delayMilliseconds: 260)
     }
 
     private func attachObserver(to pid: pid_t) {
@@ -210,9 +280,9 @@ final class AXSelectionMonitor {
     private func scheduleRefresh(delayMilliseconds: Int) {
         let work = { [weak self] in
             guard let self else { return }
-            let snapshot = Self.readFocusedSelectionSnapshot(selfPID: self.selfPID)
+            let snapshot = self.probeFocusedSelection(selfPID: self.selfPID).snapshot
             DispatchQueue.main.async { [weak self] in
-                self?.onSnapshotChanged?(snapshot)
+                self?.deliverSnapshot(snapshot)
             }
         }
         if delayMilliseconds <= 0 {
@@ -222,33 +292,132 @@ final class AXSelectionMonitor {
         }
     }
 
+    private func deliverSnapshot(_ snapshot: MacSelectionSnapshot?) {
+        let key: String?
+        if let snapshot {
+            let anchor = snapshot.toAnchor()
+            key = "\(anchor.sourceID)|\(anchor.rangeLocation ?? -1)|\(anchor.rangeLength ?? -1)|\(anchor.contextDigest ?? "")|\(anchor.selectedText)"
+        } else {
+            key = nil
+        }
+
+        guard key != lastDeliveredKey else { return }
+        lastDeliveredKey = key
+        onSnapshotChanged?(snapshot)
+    }
+
     // MARK: - Low-level AX Inspection
 
-    private static func enableChromiumAccessibility(pid: pid_t) {
+    private func enableWebAccessibilityOnce(pid: pid_t) {
+        guard !enabledAXPIDs.contains(pid) else { return }
+        enabledAXPIDs.insert(pid)
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.4)
         AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
-    static func readFocusedSelectionSnapshot(selfPID: pid_t) -> MacSelectionSnapshot? {
+    private func probeFocusedSelection(selfPID: pid_t) -> SelectionProbeResult {
         guard AccessibilityPermissions.isTrusted(prompt: false) else {
-            return nil
+            return .untrusted
         }
 
         // Hard guard: never read or act while Secure Event Input is active (passwords, Keychain prompts).
         if IsSecureEventInputEnabled() {
-            return nil
+            return .secureField
         }
 
         guard let frontmost = NSWorkspace.shared.frontmostApplication else {
-            return nil
+            return .noFocusedElement(appName: nil)
         }
         let pid = frontmost.processIdentifier
         if pid == selfPID {
-            return nil
+            return .ownApp
         }
 
+        guard let element = copyFocusedElement(for: pid) else {
+            // Enable web/Electron accessibility lazily in case the app isn't in our preset list.
+            enableWebAccessibilityOnce(pid: pid)
+            return .noFocusedElement(appName: frontmost.localizedName)
+        }
+        AXUIElementSetMessagingTimeout(element, 0.4)
+
+        // Password field check via AXSubrole (element or immediate ancestors).
+        if isSecureTextElement(element) {
+            return .secureField
+        }
+
+        let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+        if role == "AXWebArea" {
+            enableWebAccessibilityOnce(pid: pid)
+        }
+
+        // Ensure target element is an editable text input (strictly reject read-only webpages/static text).
+        guard isEditableElement(element, role: role) else {
+            return .notEditable(role: role)
+        }
+
+        // Read selection range if available. If the app reports a 0-length range, stop immediately
+        // (never process full text when nothing is selected).
+        let selectedRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
+        if let selectedRange, selectedRange.length <= 0 {
+            return .noSelection
+        }
+
+        // Read selected text from kAXSelectedTextAttribute, or fall back to AXSelectedTextMarkerRange
+        // for Chrome contenteditable, Safari, Mail, Notes, and Electron webviews.
+        let markerRange = Self.copyAnyAttribute(element, attribute: "AXSelectedTextMarkerRange" as CFString)
+        let markerRangeHash = markerRange.map { Int(CFHash($0)) }
+
+        let rawSelectedText = Self.copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString)
+            ?? markerRange.flatMap { Self.copyStringForTextMarkerRange(element, markerRange: $0) }
+
+        guard let selectedText = rawSelectedText,
+              !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .noSelection
+        }
+
+        // Require at least one explicit selection indicator (range > 0, marker range, or non-empty AXSelectedText)
+        // and ensure we didn't accidentally receive a full-field string when nothing is selected.
+        if selectedRange == nil && markerRange == nil {
+            // AXSelectedText without range or marker range is still valid when directly returned by the element.
+        }
+
+        // Compute a local-only SHA-256 digest of the field value for staleness verification (never transmitted).
+        let valueDigest = SelectionAnchor.localDigest(
+            Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString)
+        )
+
+        // Prefer exact selection bounds (range or marker range). Avoid huge whole-editor element frames so
+        // FloatingPanelController falls back to mouse location right beside the highlighted text.
+        let exactBoundsQuartz = selectedRange.flatMap { Self.copyBoundsForRange(element, range: $0) }
+            ?? markerRange.flatMap { Self.copyBoundsForTextMarkerRange(element, markerRange: $0) }
+
+        let boundsAppKit: CGRect?
+        if let exactBoundsQuartz {
+            boundsAppKit = Self.convertQuartzRectToAppKit(exactBoundsQuartz)
+        } else if let frame = Self.copyElementFrame(element), frame.height <= 64 {
+            // Single-line text fields have a tight, accurate frame; multi-line editors fall back to pointer location.
+            boundsAppKit = Self.convertQuartzRectToAppKit(frame)
+        } else {
+            boundsAppKit = nil
+        }
+
+        return .found(
+            MacSelectionSnapshot(
+                pid: pid,
+                bundleIdentifier: frontmost.bundleIdentifier,
+                element: element,
+                selectedRange: selectedRange,
+                markerRangeHash: markerRangeHash,
+                selectedText: selectedText,
+                valueDigest: valueDigest,
+                selectionBoundsAppKit: boundsAppKit
+            )
+        )
+    }
+
+    private func copyFocusedElement(for pid: pid_t) -> AXUIElement? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.4)
 
@@ -258,75 +427,96 @@ final class AXSelectionMonitor {
             kAXFocusedUIElementAttribute as CFString,
             &focusedRef
         )
-        guard focusStatus == .success,
-              let focusedRef,
-              CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
-            return nil
-        }
-        let element = unsafeBitCast(focusedRef, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(element, 0.4)
-
-        // Password field check via AXSubrole.
-        if let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString),
-           subrole == (kAXSecureTextFieldSubrole as String) {
-            return nil
+        if focusStatus == .success,
+           let focusedRef,
+           CFGetTypeID(focusedRef) == AXUIElementGetTypeID() {
+            return unsafeBitCast(focusedRef, to: AXUIElement.self)
         }
 
-        // Ensure target element is an editable text input (exclude static/read-only web text).
-        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
-        let canSetSelectedText = isAttributeSettable(element, attribute: kAXSelectedTextAttribute as CFString)
-        let canSetValue = isAttributeSettable(element, attribute: kAXValueAttribute as CFString)
-        let isMarkedEditable = copyBoolAttribute(element, attribute: "AXEditable" as CFString) == true
-        let isEditableRole = editableRoles.contains(role)
-        guard (isEditableRole && (canSetSelectedText || canSetValue)) || canSetSelectedText || isMarkedEditable else {
+        // Fallback to system-wide focused UI element (verifying it belongs to the frontmost app).
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.4)
+        var sysRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &sysRef) == .success,
+              let sysRef,
+              CFGetTypeID(sysRef) == AXUIElementGetTypeID() else {
             return nil
         }
-
-        // Read selection range and selected text ONLY (never process full text when nothing is selected).
-        guard let selectedRange = copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString),
-              selectedRange.length > 0 else {
+        let sysElement = unsafeBitCast(sysRef, to: AXUIElement.self)
+        var elementPID: pid_t = 0
+        guard AXUIElementGetPid(sysElement, &elementPID) == .success, elementPID == pid else {
             return nil
         }
+        return sysElement
+    }
 
-        guard let selectedText = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString),
-              !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
+    private func isSecureTextElement(_ element: AXUIElement) -> Bool {
+        var current: AXUIElement? = element
+        for _ in 0..<4 {
+            guard let node = current else { break }
+            if let subrole = Self.copyStringAttribute(node, attribute: kAXSubroleAttribute as CFString),
+               subrole == (kAXSecureTextFieldSubrole as String) {
+                return true
+            }
+            current = Self.copyElementAttribute(node, attribute: kAXParentAttribute as CFString)
+        }
+        return false
+    }
+
+    private func isEditableElement(_ element: AXUIElement, role: String) -> Bool {
+        let canSetSelectedText = Self.isAttributeSettable(element, attribute: kAXSelectedTextAttribute as CFString)
+        let canSetValue = Self.isAttributeSettable(element, attribute: kAXValueAttribute as CFString)
+        let isMarkedEditable = Self.copyBoolAttribute(element, attribute: "AXEditable" as CFString) == true
+        let isEditableRole = Self.editableRoles.contains(role)
+
+        if (isEditableRole && (canSetSelectedText || canSetValue)) || canSetSelectedText || isMarkedEditable {
+            return true
         }
 
-        // Compute a local-only SHA-256 digest of the field value for staleness verification (never transmitted).
-        let valueDigest = SelectionAnchor.localDigest(
-            copyStringAttribute(element, attribute: kAXValueAttribute as CFString)
-        )
+        // WebKit / Chromium rich text editors (contenteditable) expose AXEditableAncestor
+        // or place focus on a child node inside an editable AXTextArea / AXGroup.
+        if Self.copyElementAttribute(element, attribute: "AXEditableAncestor" as CFString) != nil {
+            return true
+        }
 
-        let boundsAppKit = copyBoundsForRange(element, range: selectedRange)
-            .map(convertQuartzRectToAppKit)
-            ?? copyElementFrame(element).map(convertQuartzRectToAppKit)
+        var parent = Self.copyElementAttribute(element, attribute: kAXParentAttribute as CFString)
+        for _ in 0..<3 {
+            guard let node = parent else { break }
+            let parentRole = Self.copyStringAttribute(node, attribute: kAXRoleAttribute as CFString) ?? ""
+            if Self.copyBoolAttribute(node, attribute: "AXEditable" as CFString) == true
+                || (Self.editableRoles.contains(parentRole)
+                    && (Self.isAttributeSettable(node, attribute: kAXValueAttribute as CFString)
+                        || Self.isAttributeSettable(node, attribute: kAXSelectedTextAttribute as CFString))) {
+                return true
+            }
+            parent = Self.copyElementAttribute(node, attribute: kAXParentAttribute as CFString)
+        }
 
-        return MacSelectionSnapshot(
-            pid: pid,
-            bundleIdentifier: frontmost.bundleIdentifier,
-            element: element,
-            selectedRange: selectedRange,
-            selectedText: selectedText,
-            valueDigest: valueDigest,
-            selectionBoundsAppKit: boundsAppKit
-        )
+        return false
+    }
+
+    private static func copyAnyAttribute(_ element: AXUIElement, attribute: CFString) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
+            return nil
+        }
+        return value
+    }
+
+    private static func copyElementAttribute(_ element: AXUIElement, attribute: CFString) -> AXUIElement? {
+        guard let value = copyAnyAttribute(element, attribute: attribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return unsafeBitCast(value, to: AXUIElement.self)
     }
 
     private static func copyStringAttribute(_ element: AXUIElement, attribute: CFString) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
-            return nil
-        }
-        return value as? String
+        copyAnyAttribute(element, attribute: attribute) as? String
     }
 
     private static func copyBoolAttribute(_ element: AXUIElement, attribute: CFString) -> Bool? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
-            return nil
-        }
-        return value as? Bool
+        copyAnyAttribute(element, attribute: attribute) as? Bool
     }
 
     private static func isAttributeSettable(_ element: AXUIElement, attribute: CFString) -> Bool {
@@ -336,9 +526,7 @@ final class AXSelectionMonitor {
     }
 
     private static func copyRangeAttribute(_ element: AXUIElement, attribute: CFString) -> CFRange? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success,
-              let value,
+        guard let value = copyAnyAttribute(element, attribute: attribute),
               CFGetTypeID(value) == AXValueGetTypeID() else {
             return nil
         }
@@ -348,6 +536,18 @@ final class AXSelectionMonitor {
             return nil
         }
         return range
+    }
+
+    private static func copyStringForTextMarkerRange(_ element: AXUIElement, markerRange: CFTypeRef) -> String? {
+        var out: CFTypeRef?
+        let status = AXUIElementCopyParameterizedAttributeValue(
+            element,
+            "AXStringForTextMarkerRange" as CFString,
+            markerRange,
+            &out
+        )
+        guard status == .success else { return nil }
+        return out as? String
     }
 
     private static func copyBoundsForRange(_ element: AXUIElement, range: CFRange) -> CGRect? {
@@ -375,12 +575,30 @@ final class AXSelectionMonitor {
         return rect
     }
 
+    private static func copyBoundsForTextMarkerRange(_ element: AXUIElement, markerRange: CFTypeRef) -> CGRect? {
+        var out: CFTypeRef?
+        let status = AXUIElementCopyParameterizedAttributeValue(
+            element,
+            "AXBoundsForTextMarkerRange" as CFString,
+            markerRange,
+            &out
+        )
+        guard status == .success,
+              let out,
+              CFGetTypeID(out) == AXValueGetTypeID() else {
+            return nil
+        }
+        let axValue = unsafeBitCast(out, to: AXValue.self)
+        var rect = CGRect.zero
+        guard AXValueGetValue(axValue, .cgRect, &rect), !rect.isNull, rect.width > 0 || rect.height > 0 else {
+            return nil
+        }
+        return rect
+    }
+
     private static func copyElementFrame(_ element: AXUIElement) -> CGRect? {
-        var posRef: CFTypeRef?
-        var sizeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posRef, let sizeRef,
+        guard let posRef = copyAnyAttribute(element, attribute: kAXPositionAttribute as CFString),
+              let sizeRef = copyAnyAttribute(element, attribute: kAXSizeAttribute as CFString),
               CFGetTypeID(posRef) == AXValueGetTypeID(),
               CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
             return nil

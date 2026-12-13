@@ -51,6 +51,7 @@ final class SmallDiffMacCoordinator {
     var onStatusChanged: (() -> Void)?
 
     private var trustPollTimer: Timer?
+    private var accessibilityNotificationObserver: NSObjectProtocol?
     private var mainWindow: NSWindow?
     private var mainWindowDelegate: MainWindowDelegate?
     private var hotkeyManager: GlobalHotkeyManager?
@@ -143,12 +144,30 @@ final class SmallDiffMacCoordinator {
             hotkeyManager = manager
         }
 
+        if accessibilityNotificationObserver == nil {
+            accessibilityNotificationObserver = DistributedNotificationCenter.default().addObserver(
+                forName: AccessibilityPermissions.systemAccessibilityChangedNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshAccessibilityTrust()
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    self?.refreshAccessibilityTrust()
+                }
+            }
+        }
+
         refreshAccessibilityTrust()
     }
 
     func shutdown() {
         trustPollTimer?.invalidate()
         trustPollTimer = nil
+        if let observer = accessibilityNotificationObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            accessibilityNotificationObserver = nil
+        }
         hotkeyManager?.unregister()
         hotkeyManager = nil
         panelController.stop()

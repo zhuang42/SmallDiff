@@ -25,6 +25,37 @@ private final class NonActivatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Ensures SwiftUI buttons inside a non-activating floating panel respond on the very first click
+/// without stealing focus from the host app (TextEdit, Chrome, Notes, etc.).
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
+private struct StatusToastHUDView: View {
+    let message: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SmallDiffMarkView(size: 13)
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.20), radius: 10, x: 0, y: 4)
+        .padding(10)
+    }
+}
+
 /// Intercepts bare Return and Escape keys ONLY while the SmallDiff preview panel is visible.
 /// Prevents Enter from leaking into the host app (which could overwrite selection or accidentally send a message).
 private final class PreviewKeyInterceptor {
@@ -118,9 +149,11 @@ final class FloatingPanelController {
     private let activeModelLabelProvider: () -> String
 
     private var pillPanel: NonActivatingPanel?
-    private var pillHostingView: NSHostingView<RefinePillView>?
+    private var pillHostingView: FirstMouseHostingView<RefinePillView>?
     private var previewPanel: NonActivatingPanel?
-    private var previewHostingView: NSHostingView<PreviewPopoverView>?
+    private var previewHostingView: FirstMouseHostingView<PreviewPopoverView>?
+    private var toastPanel: NonActivatingPanel?
+    private var toastHideWorkItem: DispatchWorkItem?
     private var keyInterceptor: PreviewKeyInterceptor?
 
     private var latestSnapshot: MacSelectionSnapshot?
@@ -158,17 +191,22 @@ final class FloatingPanelController {
         session.dismiss()
         hidePill()
         hidePreview()
+        hideToast()
         capturedSnapshot = nil
     }
 
     /// Invoked by global shortcut (`Option + Shift + R`) or menu bar "Refine Selection Now".
     func triggerRefineFromHotkey() {
         guard !session.state.isLoading else { return }
-        guard let snapshot = monitor.captureCurrentSnapshotSync() ?? latestSnapshot else {
+        let probe = monitor.probeCurrentSelectionSync()
+        if let snapshot = probe.snapshot ?? latestSnapshot {
+            latestSnapshot = snapshot
+            triggerRefine()
             return
         }
-        latestSnapshot = snapshot
-        triggerRefine()
+        if let hint = probe.userHint {
+            showToast(hint)
+        }
     }
 
     // MARK: - Selection Handling
@@ -198,6 +236,7 @@ final class FloatingPanelController {
         }
         capturedSnapshot = snapshot
         hidePill()
+        hideToast()
         session.requestRefine(
             anchor: snapshot.toAnchor(),
             isSecureField: IsSecureEventInputEnabled(),
@@ -276,6 +315,7 @@ final class FloatingPanelController {
         }
 
         hidePill()
+        hideToast()
         showOrUpdatePreview(state: state, near: capturedSnapshot?.selectionBoundsAppKit)
     }
 
@@ -284,7 +324,7 @@ final class FloatingPanelController {
             let view = RefinePillView { [weak self] in
                 self?.triggerRefine()
             }
-            let hosting = NSHostingView(rootView: view)
+            let hosting = FirstMouseHostingView(rootView: view)
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
             let origin = panelOrigin(near: selectionBounds, size: size, preferAbove: true)
@@ -326,7 +366,7 @@ final class FloatingPanelController {
             panel.setFrame(NSRect(origin: origin, size: fittingSize), display: true)
             panel.orderFrontRegardless()
         } else {
-            let hosting = NSHostingView(rootView: rootView)
+            let hosting = FirstMouseHostingView(rootView: rootView)
             hosting.layoutSubtreeIfNeeded()
             let fittingSize = hosting.fittingSize
             let origin = panelOrigin(near: selectionBounds, size: fittingSize, preferAbove: false)
@@ -350,6 +390,40 @@ final class FloatingPanelController {
     private func hidePreview() {
         keyInterceptor?.stop()
         previewPanel?.orderOut(nil)
+    }
+
+    private func showToast(_ message: String) {
+        toastHideWorkItem?.cancel()
+        let hosting = NSHostingView(rootView: StatusToastHUDView(message: message))
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        let origin = panelOrigin(near: nil, size: size, preferAbove: true)
+
+        if let panel = toastPanel {
+            hosting.frame = NSRect(origin: .zero, size: size)
+            panel.contentView = hosting
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            panel.orderFrontRegardless()
+        } else {
+            let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: size))
+            panel.ignoresMouseEvents = true
+            hosting.frame = NSRect(origin: .zero, size: size)
+            panel.contentView = hosting
+            panel.orderFrontRegardless()
+            toastPanel = panel
+        }
+
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.hideToast()
+        }
+        toastHideWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: workItem)
+    }
+
+    private func hideToast() {
+        toastHideWorkItem?.cancel()
+        toastHideWorkItem = nil
+        toastPanel?.orderOut(nil)
     }
 
     private func panelOrigin(near selectionBounds: CGRect?, size: CGSize, preferAbove: Bool) -> CGPoint {

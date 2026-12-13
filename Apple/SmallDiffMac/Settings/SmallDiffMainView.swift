@@ -178,6 +178,26 @@ struct SmallDiffMainView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+
+                HStack(spacing: 8) {
+                    Button("Reset Stale Toggle & Re-add") {
+                        AccessibilityPermissions.resetStaleGrantAndPrompt()
+                        coordinator.refreshAccessibilityTrust()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("Relaunch SmallDiff") {
+                        AccessibilityPermissions.relaunchCurrentApp()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Text("Already toggled ON in System Settings? Ad-hoc beta updates change the code hash, leaving a blue toggle bound to the old build — click “Reset Stale Toggle & Re-add” (or remove SmallDiff with “−” in Accessibility and re-enable).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(14)
