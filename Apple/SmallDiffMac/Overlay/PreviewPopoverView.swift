@@ -90,7 +90,7 @@ struct PreviewPopoverView: View {
                     }
 
                 case .refined(_, let revised, let segments):
-                    let editCount = segments.filter { $0.kind != .unchanged }.count
+                    let editCount = segments.filter { $0.operation != .equal }.count
 
                     ScrollView {
                         Group {
