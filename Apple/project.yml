@@ -49,6 +49,8 @@ targets:
         SWIFT_VERSION: "5.0"
         MACOSX_DEPLOYMENT_TARGET: "15.0"
         GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SmallDiff.app/Contents/MacOS/SmallDiff"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 
   SmallDiffKeyboard:
     type: app-extension
@@ -112,3 +114,5 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SmallDiff.app/SmallDiff"
+        BUNDLE_LOADER: "$(TEST_HOST)"
