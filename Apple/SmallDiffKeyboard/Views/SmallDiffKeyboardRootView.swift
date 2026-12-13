@@ -26,7 +26,14 @@ struct SmallDiffKeyboardRootView: View {
             }
         }
         .padding(.top, 6)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(keyboardBackdropColor)
+    }
+
+    private var keyboardBackdropColor: Color {
+        if #available(iOS 26.0, *) {
+            return .clear
+        }
+        return Color(uiColor: .secondarySystemBackground)
     }
 
     private var topActionBar: some View {

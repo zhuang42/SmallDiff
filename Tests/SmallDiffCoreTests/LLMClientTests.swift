@@ -110,4 +110,29 @@ final class LLMClientTests: XCTestCase {
             XCTAssertTrue(message.contains("missing-model"))
         }
     }
+
+    func testOllamaRetriesWithoutThinkFlagOnOlderServer() async throws {
+        var callCount = 0
+        let transport = MockHTTPTransport { request, _ in
+            callCount += 1
+            if callCount == 1 {
+                let body = try XCTUnwrap(request.httpBody)
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                XCTAssertEqual(json["think"] as? Bool, false)
+                let http = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+                return (Data(#"{"error":"model does not support think option"}"#.utf8), http)
+            }
+            let body = try XCTUnwrap(request.httpBody)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertNil(json["think"])
+            let okBody = #"{"message":{"content":"{\"status\":\"looks_good\",\"text\":\"\"}"}}"#
+            let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(okBody.utf8), http)
+        }
+
+        let client = LLMClient(transport: transport)
+        let outcome = try await client.refine(selectedText: "I might need another day.", config: .macOSDefault, apiKey: nil)
+        XCTAssertEqual(outcome, .looksGood)
+        XCTAssertEqual(callCount, 2)
+    }
 }

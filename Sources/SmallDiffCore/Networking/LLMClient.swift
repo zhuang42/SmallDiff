@@ -132,8 +132,38 @@ public final class LLMClient: RefineServiceClient, Sendable {
         timeout: TimeInterval,
         apiKey: String?
     ) async throws -> RefineOutcome {
+        do {
+            return try await sendOllamaChatRequest(
+                selectedText: selectedText,
+                baseURL: baseURL,
+                model: model,
+                timeout: timeout,
+                apiKey: apiKey,
+                disableThinking: true
+            )
+        } catch let RefineError.httpError(statusCode, message)
+            where statusCode == 400 && message.lowercased().contains("think") {
+            return try await sendOllamaChatRequest(
+                selectedText: selectedText,
+                baseURL: baseURL,
+                model: model,
+                timeout: timeout,
+                apiKey: apiKey,
+                disableThinking: false
+            )
+        }
+    }
+
+    private func sendOllamaChatRequest(
+        selectedText: String,
+        baseURL: URL,
+        model: String,
+        timeout: TimeInterval,
+        apiKey: String?,
+        disableThinking: Bool
+    ) async throws -> RefineOutcome {
         let chatURL = ollamaURL(base: baseURL, path: "/api/chat")
-        let bodyObj: [String: Any] = [
+        var bodyObj: [String: Any] = [
             "model": model,
             "stream": false,
             "format": RefinePromptBuilder.ollamaFormatSchema,
@@ -145,6 +175,9 @@ public final class LLMClient: RefineServiceClient, Sendable {
                 ["role": "user", "content": RefinePromptBuilder.userPrompt(for: selectedText)]
             ]
         ]
+        if disableThinking {
+            bodyObj["think"] = false
+        }
 
         var request = URLRequest(url: chatURL)
         request.httpMethod = "POST"

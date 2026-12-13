@@ -70,4 +70,19 @@ final class RefinePromptAndParserTests: XCTestCase {
         )
         XCTAssertEqual(outcome, .looksGood)
     }
+
+    func testParserStripsThinkingBlocksFromReasoningModels() throws {
+        let raw = """
+        <think>The spelling of probally should be probably.</think>
+        {"status":"changed","text":"I’ll probably miss standup today."}
+        """
+        let outcome = try RefineResponseParser.parse(
+            rawContent: raw,
+            originalText: "I’ll probally miss standup today."
+        )
+        guard case .refined(_, let revised, _) = outcome else {
+            return XCTFail("Expected .refined outcome")
+        }
+        XCTAssertEqual(revised, "I’ll probably miss standup today.")
+    }
 }

@@ -13,7 +13,10 @@ final class SmallDiffMacCoordinator {
     let selectionMonitor: AXSelectionMonitor
     let panelController: FloatingPanelController
 
-    var isAccessibilityTrusted: Bool = false
+    var trustStatus: AccessibilityTrustStatus = .untrusted
+    var isAccessibilityTrusted: Bool {
+        trustStatus.isUsable
+    }
     var isEnabled: Bool = true {
         didSet {
             if isEnabled && isAccessibilityTrusted {
@@ -54,6 +57,7 @@ final class SmallDiffMacCoordinator {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
+        ProcessInfo.processInfo.disableAutomaticTermination("SmallDiff menu bar assistant")
         guard !isAccessibilityTrusted else { return }
         showOnboardingWindow()
     }
@@ -67,7 +71,7 @@ final class SmallDiffMacCoordinator {
         let view = MacOnboardingView(
             isAccessibilityTrusted: Binding(
                 get: { self.isAccessibilityTrusted },
-                set: { self.isAccessibilityTrusted = $0 }
+                set: { _ in self.refreshAccessibilityTrust() }
             ),
             onRefreshTrust: { [weak self] in
                 self?.refreshAccessibilityTrust()
@@ -93,9 +97,9 @@ final class SmallDiffMacCoordinator {
     }
 
     func refreshAccessibilityTrust() {
-        let trusted = AccessibilityPermissions.isTrusted(prompt: false)
-        isAccessibilityTrusted = trusted
-        if trusted && isEnabled {
+        let status = AccessibilityPermissions.currentStatus(prompt: false)
+        trustStatus = status
+        if status.isUsable && isEnabled {
             panelController.start()
             trustPollTimer?.invalidate()
             trustPollTimer = nil
@@ -134,20 +138,16 @@ struct SmallDiffMacApp: App {
                 Text("SmallDiff")
                     .font(.headline)
 
-                Text(
-                    coordinator.isAccessibilityTrusted
-                        ? "Ready • \(coordinator.configManager.activeConfig.modelName)"
-                        : "Accessibility Permission Needed"
-                )
-                .font(.caption)
-                .foregroundStyle(coordinator.isAccessibilityTrusted ? Color.secondary : Color.orange)
+                Text(statusCaption)
+                    .font(.caption)
+                    .foregroundStyle(coordinator.isAccessibilityTrusted ? Color.secondary : Color.orange)
 
                 Divider()
 
                 Toggle("Enable Selection Refine", isOn: $coordinator.isEnabled)
 
                 if !coordinator.isAccessibilityTrusted {
-                    Button("Grant Accessibility Permission…") {
+                    Button(coordinator.trustStatus == .staleAfterUpdate ? "Refresh Accessibility Permission…" : "Grant Accessibility Permission…") {
                         coordinator.showOnboardingWindow()
                     }
                 }
@@ -176,5 +176,16 @@ struct SmallDiffMacApp: App {
             MacSettingsView(configManager: coordinator.configManager)
         }
         .windowResizability(.contentSize)
+    }
+
+    private var statusCaption: String {
+        switch coordinator.trustStatus {
+        case .trusted:
+            return "Ready • \(coordinator.configManager.activeConfig.modelName)"
+        case .untrusted:
+            return "Accessibility Permission Needed"
+        case .staleAfterUpdate:
+            return "Accessibility Expired — Toggle Off/On & Reopen"
+        }
     }
 }

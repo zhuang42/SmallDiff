@@ -7,7 +7,8 @@ public enum RefineResponseParser {
     }
 
     public static func parse(rawContent: String, originalText: String) throws -> RefineOutcome {
-        let stripped = stripMarkdownCodeFences(rawContent).trimmingCharacters(in: .whitespacesAndNewlines)
+        let withoutThinking = stripThinkingBlocks(rawContent)
+        let stripped = stripMarkdownCodeFences(withoutThinking).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !stripped.isEmpty else {
             throw RefineError.emptyResponse
         }
@@ -76,6 +77,15 @@ public enum RefineResponseParser {
             }
         }
         return nil
+    }
+
+    private static func stripThinkingBlocks(_ text: String) -> String {
+        var result = text
+        while let openRange = result.range(of: "<think>", options: .caseInsensitive),
+              let closeRange = result.range(of: "</think>", options: .caseInsensitive, range: openRange.upperBound..<result.endIndex) {
+            result.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
+        }
+        return result
     }
 
     private static func stripMarkdownCodeFences(_ text: String) -> String {

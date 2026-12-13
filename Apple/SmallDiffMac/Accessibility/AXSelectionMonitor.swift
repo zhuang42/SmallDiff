@@ -61,6 +61,7 @@ final class AXSelectionMonitor {
     private var currentObserver: AXObserver?
     private var currentObservedPID: pid_t = 0
     private var isStarted = false
+    private var appNapActivity: NSObjectProtocol?
     private let selfPID = ProcessInfo.processInfo.processIdentifier
 
     deinit {
@@ -70,6 +71,12 @@ final class AXSelectionMonitor {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+
+        // Prevent macOS App Nap from throttling our LSUIElement menu-bar app's AX/event monitors.
+        appNapActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "Monitoring editable text selections for SmallDiff"
+        )
 
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -99,6 +106,11 @@ final class AXSelectionMonitor {
     func stop() {
         guard isStarted else { return }
         isStarted = false
+
+        if let appNapActivity {
+            ProcessInfo.processInfo.endActivity(appNapActivity)
+            self.appNapActivity = nil
+        }
 
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
