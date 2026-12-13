@@ -18,6 +18,29 @@ public struct DiffSegment: Equatable, Sendable, Identifiable {
     }
 }
 
+public enum RefineStyle: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case minimal
+    case native
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .minimal: return "Minimal"
+        case .native: return "Native"
+        }
+    }
+
+    public var shortDescription: String {
+        switch self {
+        case .minimal:
+            return "Fix spelling, grammar, and broken collocations only."
+        case .native:
+            return "Rewrite stiff or literal phrasing into natural local English."
+        }
+    }
+}
+
 public enum RefineOutcome: Equatable, Sendable {
     case looksGood
     case refined(original: String, revised: String, segments: [DiffSegment])
@@ -38,6 +61,36 @@ public enum RefineOutcome: Equatable, Sendable {
         case .refined(_, let revised, _):
             return revised
         }
+    }
+
+    /// Fraction of non-whitespace tokens changed relative to total word tokens in the diff.
+    public var wordChangeRatio: Double {
+        guard case .refined(_, _, let segments) = self else { return 0 }
+        var totalWords = 0
+        var changedWords = 0
+        for segment in segments {
+            let words = segment.text
+                .split { $0.isWhitespace }
+                .filter { !$0.isEmpty }
+            let count = words.count
+            guard count > 0 else { continue }
+            totalWords += count
+            if segment.operation != .equal {
+                changedWords += count
+            }
+        }
+        guard totalWords > 0 else { return 0 }
+        return Double(changedWords) / Double(totalWords)
+    }
+
+    /// When more than 55% of words change (typical of full-sentence Chinglish -> Native rewrites),
+    /// a stacked Original / Suggested comparison is far easier to scan than inline red/green confetti.
+    public var isFullSentenceRewrite: Bool {
+        guard case .refined(let original, _, let segments) = self else { return false }
+        let wordCount = original.split { $0.isWhitespace }.count
+        guard wordCount >= 5 else { return false }
+        let nonEqualSegments = segments.filter { $0.operation != .equal && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return wordChangeRatio > 0.55 || nonEqualSegments.count >= 6
     }
 }
 

@@ -8,6 +8,7 @@ struct IOSSettingsView: View {
     @State private var baseURLString: String
     @State private var modelName: String
     @State private var apiKey: String
+    @State private var defaultStyle: RefineStyle
     @State private var discoveredModels: [DiscoveredModel] = []
     @State private var isLoadingModels = false
     @State private var isTesting = false
@@ -22,11 +23,28 @@ struct IOSSettingsView: View {
         _baseURLString = State(initialValue: active.baseURLString)
         _modelName = State(initialValue: active.modelName)
         _apiKey = State(initialValue: configManager.readAPIKey() ?? "")
+        _defaultStyle = State(initialValue: active.defaultStyle)
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("Default Style", selection: $defaultStyle) {
+                        ForEach(RefineStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: defaultStyle) { _, newStyle in
+                        configManager.updateDefaultStyle(newStyle)
+                    }
+                } header: {
+                    Text("Refinement Style")
+                } footer: {
+                    Text("\(defaultStyle.shortDescription) You can also toggle Minimal / Native directly inside the keyboard preview.")
+                }
+
                 Section("Quick Presets") {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -132,6 +150,7 @@ struct IOSSettingsView: View {
                     LabeledContent("Provider", value: configManager.activeConfig.provider.displayName)
                     LabeledContent("Endpoint", value: configManager.activeConfig.displayDestination)
                     LabeledContent("Model", value: configManager.activeConfig.modelName)
+                    LabeledContent("Style", value: configManager.activeConfig.defaultStyle.displayName)
                 }
 
                 Section("Privacy") {
@@ -158,7 +177,12 @@ struct IOSSettingsView: View {
     private func fetchModels() {
         isLoadingModels = true
         statusMessage = nil
-        let draft = ServiceConfig(provider: provider, baseURLString: baseURLString, modelName: modelName)
+        let draft = ServiceConfig(
+            provider: provider,
+            baseURLString: baseURLString,
+            modelName: modelName,
+            defaultStyle: defaultStyle
+        )
         let key = apiKey
         Task {
             if let validURL = draft.normalizedBaseURL,
@@ -200,7 +224,8 @@ struct IOSSettingsView: View {
         let draft = ServiceConfig(
             provider: provider,
             baseURLString: baseURLString,
-            modelName: modelName
+            modelName: modelName,
+            defaultStyle: defaultStyle
         )
         let key = apiKey
 

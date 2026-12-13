@@ -13,6 +13,29 @@ struct MacSelectionSnapshot {
     let selectedText: String
     let valueDigest: String?
     let selectionBoundsAppKit: CGRect?
+    let wasAutoSelectedSentence: Bool
+
+    init(
+        pid: pid_t,
+        bundleIdentifier: String?,
+        element: AXUIElement,
+        selectedRange: CFRange?,
+        markerRangeHash: Int?,
+        selectedText: String,
+        valueDigest: String?,
+        selectionBoundsAppKit: CGRect?,
+        wasAutoSelectedSentence: Bool = false
+    ) {
+        self.pid = pid
+        self.bundleIdentifier = bundleIdentifier
+        self.element = element
+        self.selectedRange = selectedRange
+        self.markerRangeHash = markerRangeHash
+        self.selectedText = selectedText
+        self.valueDigest = valueDigest
+        self.selectionBoundsAppKit = selectionBoundsAppKit
+        self.wasAutoSelectedSentence = wasAutoSelectedSentence
+    }
 
     func toAnchor() -> SelectionAnchor {
         let contextKey: String?
@@ -213,6 +236,72 @@ final class AXSelectionMonitor {
         axQueue.sync {
             probeFocusedSelection(selfPID: selfPID)
         }
+    }
+
+    /// Used by `Option + Shift + R`: uses existing highlighted text first; if nothing is highlighted
+    /// inside an editable field whose `kAXSelectedTextRangeAttribute` is settable, safely selects ONLY
+    /// the current sentence around the cursor via `SentenceExtractor` and returns a verified snapshot.
+    func probeCurrentSelectionOrSentenceSync() -> SelectionProbeResult {
+        axQueue.sync {
+            let initial = probeFocusedSelection(selfPID: selfPID)
+            guard case .noSelection = initial else {
+                return initial
+            }
+            return trySelectCurrentSentenceAroundCaret(selfPID: selfPID) ?? .noSelection
+        }
+    }
+
+    private func trySelectCurrentSentenceAroundCaret(selfPID: pid_t) -> SelectionProbeResult? {
+        guard AccessibilityPermissions.isTrusted(prompt: false),
+              !IsSecureEventInputEnabled(),
+              let frontmost = NSWorkspace.shared.frontmostApplication,
+              frontmost.processIdentifier != selfPID else {
+            return nil
+        }
+
+        let pid = frontmost.processIdentifier
+        guard let element = copyFocusedElement(for: pid) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.4)
+        guard !isSecureTextElement(element) else { return .secureField }
+
+        let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+        guard isEditableElement(element, role: role) else { return nil }
+
+        // Require settable AXSelectedTextRange so the user physically sees the exact sentence highlighted
+        // and pre-flight replacement remains 100% atomic and range-verified.
+        guard Self.isAttributeSettable(element, attribute: kAXSelectedTextRangeAttribute as CFString),
+              let caretRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString),
+              caretRange.length == 0,
+              let fullText = Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString),
+              let extracted = SentenceExtractor.extractSentence(in: fullText, caretUTF16Offset: caretRange.location) else {
+            return nil
+        }
+
+        var targetRange = CFRange(location: extracted.locationUTF16, length: extracted.lengthUTF16)
+        guard let axRange = AXValueCreate(.cfRange, &targetRange),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRange) == .success else {
+            return nil
+        }
+
+        // Re-probe so bounds, digest, and selected text come directly from the live element.
+        guard case .found(let liveSnapshot) = probeFocusedSelection(selfPID: selfPID),
+              liveSnapshot.selectedText == extracted.text else {
+            return nil
+        }
+
+        return .found(
+            MacSelectionSnapshot(
+                pid: liveSnapshot.pid,
+                bundleIdentifier: liveSnapshot.bundleIdentifier,
+                element: liveSnapshot.element,
+                selectedRange: liveSnapshot.selectedRange,
+                markerRangeHash: liveSnapshot.markerRangeHash,
+                selectedText: liveSnapshot.selectedText,
+                valueDigest: liveSnapshot.valueDigest,
+                selectionBoundsAppKit: liveSnapshot.selectionBoundsAppKit,
+                wasAutoSelectedSentence: true
+            )
+        )
     }
 
     private func handleActivatedApp(_ app: NSRunningApplication) {

@@ -11,7 +11,7 @@ enum SmallDiffMainTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .overview: return "Overview"
+        case .overview: return "Status"
         case .playground: return "Try It"
         case .model: return "Model"
         }
@@ -19,7 +19,7 @@ enum SmallDiffMainTab: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .overview: return "house"
+        case .overview: return "checkmark.shield"
         case .playground: return "text.badge.checkmark"
         case .model: return "cpu"
         }
@@ -28,6 +28,7 @@ enum SmallDiffMainTab: String, CaseIterable, Identifiable {
 
 struct SmallDiffMainView: View {
     @Bindable var coordinator: SmallDiffMacCoordinator
+    @State private var showTroubleshooting = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +38,7 @@ struct SmallDiffMainView: View {
             Group {
                 switch coordinator.selectedMainTab {
                 case .overview:
-                    overviewTab
+                    statusTab
                 case .playground:
                     TryItPlaygroundView(coordinator: coordinator)
                 case .model:
@@ -49,17 +50,25 @@ struct SmallDiffMainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 580, height: 540)
+        .frame(width: 580, height: 520)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var topNavigationBar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 10) {
-                appIconThumbnail(size: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("SmallDiff")
-                        .font(.system(size: 14, weight: .semibold))
+                appIconThumbnail(size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("SmallDiff")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("v\(coordinator.appVersion)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.13), in: Capsule())
+                    }
                     HStack(spacing: 5) {
                         Circle()
                             .fill(statusDotColor)
@@ -81,7 +90,7 @@ struct SmallDiffMainView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 260)
+            .frame(width: 256)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -93,85 +102,65 @@ struct SmallDiffMainView: View {
         return coordinator.isEnabled ? .green : .secondary
     }
 
-    private var overviewTab: some View {
+    private var statusTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                heroCard
-                accessibilityCard
-                activeEngineCard
-                quickPreferencesCard
+                accessibilitySection
+                activeEngineRow
+                preferencesGroup
                 footerHint
             }
             .padding(20)
         }
     }
 
-    private var heroCard: some View {
-        HStack(spacing: 14) {
-            appIconThumbnail(size: 56)
+    private var accessibilitySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: accessibilityIcon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(coordinator.isAccessibilityTrusted ? Color.green : Color.orange)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text("SmallDiff")
-                        .font(.title2.bold())
-                    Text("v\(coordinator.appVersion)")
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(accessibilityHeadline)
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(accessibilityDetail)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("Select English in any editable field, preview minimal edits, and confirm in place — keeping your meaning and tone intact.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                Spacer(minLength: 8)
 
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    private var accessibilityCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(accessibilityHeadline, systemImage: accessibilityIcon)
-                    .font(.headline)
-                    .foregroundStyle(coordinator.isAccessibilityTrusted ? Color.green : Color.orange)
-                Spacer()
                 if coordinator.isAccessibilityTrusted {
-                    Text("Ready")
-                        .font(.caption.weight(.semibold))
+                    Text("Active")
+                        .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.16), in: Capsule())
+                        .background(Color.green.opacity(0.15), in: Capsule())
                         .foregroundStyle(.green)
                 }
             }
 
-            Text(accessibilityDetail)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
             if !coordinator.isAccessibilityTrusted {
                 HStack(spacing: 8) {
-                    Button("Request Access") {
-                        _ = AccessibilityPermissions.isTrusted(prompt: true)
-                        coordinator.refreshAccessibilityTrust()
-                    }
-                    .buttonStyle(.borderedProminent)
+                    if coordinator.trustStatus == .staleAfterUpdate {
+                        Button("Open System Settings") {
+                            AccessibilityPermissions.openSystemSettings()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Enable Accessibility") {
+                            _ = AccessibilityPermissions.isTrusted(prompt: true)
+                            coordinator.refreshAccessibilityTrust()
+                        }
+                        .buttonStyle(.borderedProminent)
 
-                    Button("Open System Settings") {
-                        AccessibilityPermissions.openSystemSettings()
+                        Button("Open System Settings") {
+                            AccessibilityPermissions.openSystemSettings()
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
 
                     Button("Re-check") {
                         coordinator.refreshAccessibilityTrust()
@@ -179,33 +168,39 @@ struct SmallDiffMainView: View {
                     .buttonStyle(.bordered)
                 }
 
-                HStack(spacing: 8) {
-                    Button("Reset Stale Toggle & Re-add") {
-                        AccessibilityPermissions.resetStaleGrantAndPrompt()
-                        coordinator.refreshAccessibilityTrust()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                DisclosureGroup("Already enabled in System Settings?", isExpanded: $showTroubleshooting) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Ad-hoc beta updates can change the app signature while System Settings keeps an older toggle ON. Reset the stale entry or relaunch SmallDiff:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button("Reset Stale Toggle & Re-add") {
+                                AccessibilityPermissions.resetStaleGrantAndPrompt()
+                                coordinator.refreshAccessibilityTrust()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
 
-                    Button("Relaunch SmallDiff") {
-                        AccessibilityPermissions.relaunchCurrentApp()
+                            Button("Relaunch SmallDiff") {
+                                AccessibilityPermissions.relaunchCurrentApp()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .padding(.top, 6)
                 }
-
-                Text("Already toggled ON in System Settings? Ad-hoc beta updates change the code hash, leaving a blue toggle bound to the old build — click “Reset Stale Toggle & Re-add” (or remove SmallDiff with “−” in Accessibility and re-enable).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 11)
                 .strokeBorder(
-                    coordinator.isAccessibilityTrusted ? Color.green.opacity(0.25) : Color.orange.opacity(0.35),
+                    coordinator.isAccessibilityTrusted ? Color.primary.opacity(0.08) : Color.orange.opacity(0.35),
                     lineWidth: 1
                 )
         )
@@ -216,7 +211,7 @@ struct SmallDiffMainView: View {
         case .trusted:
             return "Accessibility Access Granted"
         case .untrusted:
-            return "Step 1: Enable Accessibility Access"
+            return "Enable Accessibility Access"
         case .staleAfterUpdate:
             return "Refresh Accessibility After Update"
         }
@@ -233,38 +228,35 @@ struct SmallDiffMainView: View {
     private var accessibilityDetail: String {
         switch coordinator.trustStatus {
         case .trusted:
-            return "SmallDiff detects selections in editable fields (TextEdit, Chrome textareas, Notes, Slack) and strictly ignores password fields."
+            return "Detects editable text selections across macOS apps and always ignores password fields."
         case .untrusted:
-            return "Required so SmallDiff can read only your selected text when you click Refine and replace it after you confirm. Password fields are always ignored."
+            return "Needed so SmallDiff can read only your selected text on Refine and replace it after you confirm."
         case .staleAfterUpdate:
-            return "macOS cached an older beta signature. Open System Settings → Privacy & Security → Accessibility, toggle SmallDiff off and back on, then click Re-check."
+            return "macOS cached an older beta signature. Re-toggle SmallDiff in Privacy & Security → Accessibility."
         }
     }
 
-    private var activeEngineCard: some View {
+    private var activeEngineRow: some View {
         HStack(spacing: 12) {
-            Image(systemName: coordinator.activeConfig.provider == .appleOnDevice ? "sparkles" : "cpu")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Color(red: 0.14, green: 0.76, blue: 0.56))
+            Image(systemName: coordinator.activeConfig.provider == .appleOnDevice ? "cpu" : "desktopcomputer")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(Color.accentColor)
                 .frame(width: 34, height: 34)
-                .background(Color(red: 0.14, green: 0.76, blue: 0.56).opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("Active Model")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(coordinator.shortActiveModelLabel)
+                        .font(.system(size: 13.5, weight: .semibold))
                     if !coordinator.activeConfig.provider.requiresNetworkEndpoint || coordinator.isActiveEndpointLocal {
                         Text("On-Device")
-                            .font(.caption2.weight(.semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Color(red: 0.14, green: 0.76, blue: 0.56).opacity(0.16), in: Capsule())
-                            .foregroundStyle(Color(red: 0.10, green: 0.66, blue: 0.48))
+                            .padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
-                Text(coordinator.shortActiveModelLabel)
-                    .font(.headline)
                 Text(coordinator.activeConfig.displayDestination)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -276,27 +268,54 @@ struct SmallDiffMainView: View {
                 coordinator.selectedMainTab = .playground
             }
             .buttonStyle(.borderedProminent)
+            .controlSize(.small)
 
-            Button("Change…") {
+            Button("Model…") {
                 coordinator.selectedMainTab = .model
             }
             .buttonStyle(.bordered)
+            .controlSize(.small)
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 11)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
 
-    private var quickPreferencesCard: some View {
-        VStack(spacing: 10) {
+    private var preferencesGroup: some View {
+        VStack(spacing: 11) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Default Style")
+                        .font(.subheadline.weight(.medium))
+                    Text(coordinator.activeConfig.defaultStyle.shortDescription)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { coordinator.activeConfig.defaultStyle },
+                    set: { coordinator.setDefaultStyle($0) }
+                )) {
+                    ForEach(RefineStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 152)
+            }
+
+            Divider()
+
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Enable Selection Refine")
+                    Text("Selection Refine Pill")
                         .font(.subheadline.weight(.medium))
-                    Text("Show the floating Refine pill whenever you select editable English text.")
+                    Text("Show a floating Refine pill whenever you highlight editable English text.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -312,7 +331,7 @@ struct SmallDiffMainView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Launch at Login")
                         .font(.subheadline.weight(.medium))
-                    Text("Start SmallDiff automatically in your menu bar when you sign in.")
+                    Text("Keep SmallDiff available in the menu bar when you sign in.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -329,13 +348,14 @@ struct SmallDiffMainView: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Keyboard Shortcut")
+                    Text("Global Shortcut")
                         .font(.subheadline.weight(.medium))
-                    Text("Trigger Refine directly from any app; Enter replaces, Esc cancels, ⌘Z undoes.")
+                    Text("Refines your selection — or grabs the current sentence around the cursor. Press N for Native, D for Diff, ↩ to Replace.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 10)
                 Text("⌥ ⇧ R")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .padding(.horizontal, 9)
@@ -344,18 +364,18 @@ struct SmallDiffMainView: View {
             }
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 11)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
 
     private var footerHint: some View {
         HStack(alignment: .top, spacing: 8) {
-            SmallDiffMarkView(size: 14)
-                .padding(.top, 1)
-            Text("SmallDiff runs quietly in your menu bar even after closing this window. If macOS hides menu bar icons behind the notch, launch SmallDiff from Spotlight or Applications anytime.")
+            SmallDiffMarkView(size: 13)
+                .padding(.top, 1.5)
+            Text("SmallDiff stays in your menu bar after closing this window. Only selected text is sent when you trigger Refine; text is never stored.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
 import SmallDiffCore
+#if SMALLDIFF_IOS_TESTS
+@testable import SmallDiffiOS
+#endif
 
 struct SmallDiffKeyboardRootView: View {
     let model: KeyboardStateModel
@@ -45,31 +48,30 @@ struct SmallDiffKeyboardRootView: View {
                     .font(.system(size: 13, weight: .semibold))
             }
 
-            if model.isSecureField {
-                Text("Password field")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if !model.hasFullAccess {
-                Text("Full Access Off")
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.18), in: Capsule())
-                    .foregroundStyle(.orange)
-            } else if model.currentSelectionAnchor == nil && !model.sessionState.isVisible {
-                Text("Select text to refine")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            if model.sessionState.isVisible {
+                Spacer(minLength: 4)
+                styleSwitchControl
+            } else {
+                if model.isSecureField {
+                    Text("Password field")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if !model.hasFullAccess {
+                    Text("Full Access Off")
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.orange)
+                } else if model.currentSelectionAnchor == nil {
+                    Text("Select text to refine")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
 
-            Spacer()
+                Spacer(minLength: 4)
 
-            if model.sessionState.isLoading {
-                Button("Cancel", action: model.cancel)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            } else if !model.sessionState.isVisible {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     model.tapRefine()
@@ -84,9 +86,40 @@ struct SmallDiffKeyboardRootView: View {
                 .controlSize(.small)
                 .disabled(!model.canTapRefine)
             }
+
+            if model.sessionState.isLoading {
+                Button("Cancel", action: model.cancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
+    }
+
+    private var styleSwitchControl: some View {
+        HStack(spacing: 2) {
+            ForEach(RefineStyle.allCases) { style in
+                let selected = (model.activeStyle == style)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    model.switchStyle(style)
+                } label: {
+                    Text(style.displayName)
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 
     @ViewBuilder
@@ -118,7 +151,7 @@ struct SmallDiffKeyboardRootView: View {
                 VStack(spacing: 10) {
                     Spacer()
                     ProgressView()
-                    Text("Refining selection…")
+                    Text(model.activeStyle == .native ? "Rewriting in Native English…" : "Refining selection…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -139,41 +172,51 @@ struct SmallDiffKeyboardRootView: View {
                             .foregroundStyle(.green)
                         Text("Looks good")
                             .font(.headline)
-                        Text("No replacement needed.")
+                        Text(model.activeStyle == .minimal
+                             ? "Grammar and spelling look clean."
+                             : "Already sounds natural.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
                     }
                     .frame(maxWidth: .infinity)
 
-                    HStack {
+                    HStack(spacing: 8) {
+                        if model.activeStyle == .minimal {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                model.switchStyle(.native)
+                            } label: {
+                                Label("Try Native", systemImage: "wand.and.stars")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                         Spacer()
                         Button("Done", action: model.cancel)
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                     }
 
-                case .refined(_, let revised, let segments):
+                case .refined:
                     ScrollView {
-                        Group {
-                            if showDiff {
-                                Text(DiffAttributedText.render(segments: segments))
-                            } else {
-                                Text(revised)
-                            }
-                        }
-                        .font(.system(size: 15))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        EditorialDiffView(
+                            outcome: outcome,
+                            showDiff: showDiff,
+                            style: model.activeStyle,
+                            fontSize: 15,
+                            compact: true
+                        )
+                        .padding(9)
                     }
-                    .frame(maxHeight: 135)
+                    .frame(maxHeight: 138)
                     .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 8))
 
                     HStack(spacing: 8) {
                         Button {
                             model.toggleDiff()
                         } label: {
-                            Label(showDiff ? "Preview" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
+                            Label(showDiff ? "Clean" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -185,6 +228,7 @@ struct SmallDiffKeyboardRootView: View {
                             .controlSize(.small)
 
                         Button("Replace") {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             _ = model.confirmReplace()
                         }
                         .buttonStyle(.borderedProminent)

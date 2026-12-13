@@ -56,17 +56,26 @@ private struct StatusToastHUDView: View {
     }
 }
 
-/// Intercepts bare Return and Escape keys ONLY while the SmallDiff preview panel is visible.
-/// Prevents Enter from leaking into the host app (which could overwrite selection or accidentally send a message).
+/// Intercepts bare Return, Escape, D (Diff), and N (Native/Minimal toggle) ONLY while the SmallDiff preview panel is visible.
+/// Prevents keys from leaking into the host app while previewing.
 private final class PreviewKeyInterceptor {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private let onEnter: () -> Void
     private let onEscape: () -> Void
+    private let onToggleDiff: () -> Void
+    private let onToggleStyle: () -> Void
 
-    init(onEnter: @escaping () -> Void, onEscape: @escaping () -> Void) {
+    init(
+        onEnter: @escaping () -> Void,
+        onEscape: @escaping () -> Void,
+        onToggleDiff: @escaping () -> Void,
+        onToggleStyle: @escaping () -> Void
+    ) {
         self.onEnter = onEnter
         self.onEscape = onEscape
+        self.onToggleDiff = onToggleDiff
+        self.onToggleStyle = onToggleStyle
     }
 
     deinit {
@@ -106,6 +115,14 @@ private final class PreviewKeyInterceptor {
             }
             if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
                 DispatchQueue.main.async { interceptor.onEnter() }
+                return nil
+            }
+            if keyCode == kVK_ANSI_D && !flags.contains(.maskShift) {
+                DispatchQueue.main.async { interceptor.onToggleDiff() }
+                return nil
+            }
+            if keyCode == kVK_ANSI_N && !flags.contains(.maskShift) {
+                DispatchQueue.main.async { interceptor.onToggleStyle() }
                 return nil
             }
             return Unmanaged.passUnretained(event)
@@ -173,6 +190,13 @@ final class FloatingPanelController {
         self.session.onStateChange = { [weak self] newState in
             self?.handleSessionStateChange(newState)
         }
+        self.session.onStyleChange = { [weak self] _ in
+            guard let self, self.session.state.isVisible else { return }
+            self.showOrUpdatePreview(
+                state: self.session.state,
+                near: self.capturedSnapshot?.selectionBoundsAppKit
+            )
+        }
         self.monitor.onSnapshotChanged = { [weak self] snapshot in
             self?.handleSelectionSnapshot(snapshot)
         }
@@ -196,9 +220,10 @@ final class FloatingPanelController {
     }
 
     /// Invoked by global shortcut (`Option + Shift + R`) or menu bar "Refine Selection Now".
+    /// If no text is highlighted, safely grabs the current sentence around the cursor when supported.
     func triggerRefineFromHotkey() {
         guard !session.state.isLoading else { return }
-        let probe = monitor.probeCurrentSelectionSync()
+        let probe = monitor.probeCurrentSelectionOrSentenceSync()
         if let snapshot = probe.snapshot ?? latestSnapshot {
             latestSnapshot = snapshot
             triggerRefine()
@@ -242,6 +267,16 @@ final class FloatingPanelController {
             isSecureField: IsSecureEventInputEnabled(),
             hasFullAccess: true
         )
+    }
+
+    private func switchStyle(_ newStyle: RefineStyle) {
+        let live = monitor.captureCurrentSnapshotSync()
+        _ = session.switchStyle(newStyle, currentAnchor: live?.toAnchor())
+    }
+
+    private func toggleStyleFromKeyboard() {
+        let next: RefineStyle = (session.activeStyle == .minimal) ? .native : .minimal
+        switchStyle(next)
     }
 
     private func performReplace() {
@@ -350,7 +385,10 @@ final class FloatingPanelController {
     private func showOrUpdatePreview(state: RefineSessionState, near selectionBounds: CGRect?) {
         let rootView = PreviewPopoverView(
             state: state,
+            activeStyle: session.activeStyle,
             modelLabel: activeModelLabelProvider(),
+            capturedCurrentSentence: capturedSnapshot?.wasAutoSelectedSentence ?? false,
+            onSwitchStyle: { [weak self] style in self?.switchStyle(style) },
             onToggleDiff: { [weak self] in self?.session.toggleDiff() },
             onReplace: { [weak self] in self?.performReplace() },
             onCancel: { [weak self] in self?.cancelSession() },
@@ -381,7 +419,9 @@ final class FloatingPanelController {
         if keyInterceptor == nil {
             keyInterceptor = PreviewKeyInterceptor(
                 onEnter: { [weak self] in self?.handleEnterKey() },
-                onEscape: { [weak self] in self?.cancelSession() }
+                onEscape: { [weak self] in self?.cancelSession() },
+                onToggleDiff: { [weak self] in self?.session.toggleDiff() },
+                onToggleStyle: { [weak self] in self?.toggleStyleFromKeyboard() }
             )
         }
         keyInterceptor?.start()

@@ -53,7 +53,16 @@ public final class RefineSessionController {
         }
     }
 
+    public private(set) var activeStyle: RefineStyle {
+        didSet {
+            if oldValue != activeStyle {
+                onStyleChange?(activeStyle)
+            }
+        }
+    }
+
     public var onStateChange: ((RefineSessionState) -> Void)?
+    public var onStyleChange: ((RefineStyle) -> Void)?
 
     private let client: RefineServiceClient
     private let configManager: ServiceConfigManager
@@ -64,6 +73,7 @@ public final class RefineSessionController {
     public init(client: RefineServiceClient, configManager: ServiceConfigManager) {
         self.client = client
         self.configManager = configManager
+        self.activeStyle = configManager.activeConfig.defaultStyle
     }
 
     /// Triggers refinement for an explicitly selected text anchor.
@@ -72,7 +82,8 @@ public final class RefineSessionController {
     public func requestRefine(
         anchor: SelectionAnchor,
         isSecureField: Bool,
-        hasFullAccess: Bool = true
+        hasFullAccess: Bool = true,
+        style: RefineStyle? = nil
     ) -> Bool {
         // Never allow duplicate submission while a request is already in flight.
         if state.isLoading {
@@ -89,14 +100,17 @@ public final class RefineSessionController {
             return false
         }
 
+        configManager.reloadFromStorage()
+        let config = configManager.activeConfig
+        let resolvedStyle = style ?? config.defaultStyle
+        activeStyle = resolvedStyle
+
         // iOS custom keyboard requires Allow Full Access for networking.
         if !hasFullAccess {
             state = .error(anchor: anchor, error: .fullAccessRequired, isSelectionStale: false)
             return true
         }
 
-        configManager.reloadFromStorage()
-        let config = configManager.activeConfig
         if config.provider.requiresNetworkEndpoint {
             let url: URL
             do {
@@ -121,8 +135,57 @@ public final class RefineSessionController {
             }
         }
 
-        startRequest(anchor: anchor, config: config)
+        startRequest(anchor: anchor, config: config, style: resolvedStyle)
         return true
+    }
+
+    /// Switches between `Minimal` and `Native` on the active session and re-refines the same anchor.
+    /// Cancels any previous in-flight generation so stale responses cannot overwrite the new style.
+    @discardableResult
+    public func switchStyle(
+        _ newStyle: RefineStyle,
+        currentAnchor: SelectionAnchor?,
+        hasFullAccess: Bool = true
+    ) -> Bool {
+        if activeStyle == newStyle {
+            if case .error = state {
+                // Allow re-running via retry below if desired; otherwise no-op.
+            } else {
+                return false
+            }
+        }
+
+        switch state {
+        case .idle:
+            activeStyle = newStyle
+            return false
+        case .awaitingExternalConsent:
+            activeStyle = newStyle
+            return true
+        case .loading(let anchor, _):
+            let wasStale = selectionBecameStaleDuringLoad || (currentAnchor != nil && currentAnchor != anchor)
+            activeStyle = newStyle
+            guard hasFullAccess else {
+                invalidateInFlight()
+                state = .error(anchor: anchor, error: .fullAccessRequired, isSelectionStale: wasStale)
+                return true
+            }
+            configManager.reloadFromStorage()
+            startRequest(anchor: anchor, config: configManager.activeConfig, style: newStyle, initiallyStale: wasStale)
+            return true
+        case .preview(let anchor, _, _, let isStale),
+             .error(let anchor, _, let isStale):
+            let wasStale = isStale || (currentAnchor != nil && currentAnchor != anchor)
+            activeStyle = newStyle
+            guard hasFullAccess else {
+                invalidateInFlight()
+                state = .error(anchor: anchor, error: .fullAccessRequired, isSelectionStale: wasStale)
+                return true
+            }
+            configManager.reloadFromStorage()
+            startRequest(anchor: anchor, config: configManager.activeConfig, style: newStyle, initiallyStale: wasStale)
+            return true
+        }
     }
 
     /// Confirms sending to an external service for the first time and starts refinement
@@ -139,7 +202,7 @@ public final class RefineSessionController {
 
         configManager.recordConsent(forOrigin: originKey)
         configManager.reloadFromStorage()
-        startRequest(anchor: anchor, config: configManager.activeConfig)
+        startRequest(anchor: anchor, config: configManager.activeConfig, style: activeStyle)
         return true
     }
 
@@ -167,7 +230,7 @@ public final class RefineSessionController {
             return false
         }
         configManager.reloadFromStorage()
-        startRequest(anchor: anchor, config: configManager.activeConfig)
+        startRequest(anchor: anchor, config: configManager.activeConfig, style: activeStyle)
         return true
     }
 
@@ -228,11 +291,16 @@ public final class RefineSessionController {
 
     // MARK: - Private
 
-    private func startRequest(anchor: SelectionAnchor, config: ServiceConfig) {
+    private func startRequest(
+        anchor: SelectionAnchor,
+        config: ServiceConfig,
+        style: RefineStyle,
+        initiallyStale: Bool = false
+    ) {
         invalidateInFlight()
         let requestID = UUID()
         activeRequestID = requestID
-        selectionBecameStaleDuringLoad = false
+        selectionBecameStaleDuringLoad = initiallyStale
         state = .loading(anchor: anchor, requestID: requestID)
 
         let apiKey = configManager.readAPIKey()
@@ -242,6 +310,7 @@ public final class RefineSessionController {
             do {
                 let outcome = try await client.refine(
                     selectedText: anchor.selectedText,
+                    style: style,
                     config: config,
                     apiKey: apiKey
                 )

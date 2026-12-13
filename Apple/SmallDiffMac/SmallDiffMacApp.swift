@@ -57,7 +57,7 @@ final class SmallDiffMacCoordinator {
     private var hotkeyManager: GlobalHotkeyManager?
 
     var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
     }
 
     var menuStatusHeadline: String {
@@ -120,7 +120,7 @@ final class SmallDiffMacCoordinator {
                 self?.activeConfig = updated
                 self?.onStatusChanged?()
                 if updated.provider == .appleOnDevice {
-                    MacHybridRefineClient.prewarmIfAvailable()
+                    MacHybridRefineClient.prewarmIfAvailable(style: updated.defaultStyle)
                 }
             }
         }
@@ -133,7 +133,7 @@ final class SmallDiffMacCoordinator {
         ProcessInfo.processInfo.disableAutomaticTermination("SmallDiff menu bar assistant")
 
         if activeConfig.provider == .appleOnDevice {
-            MacHybridRefineClient.prewarmIfAvailable()
+            MacHybridRefineClient.prewarmIfAvailable(style: activeConfig.defaultStyle)
         }
 
         if hotkeyManager == nil {
@@ -179,6 +179,12 @@ final class SmallDiffMacCoordinator {
         onStatusChanged?()
     }
 
+    func setDefaultStyle(_ style: RefineStyle) {
+        configManager.updateDefaultStyle(style)
+        activeConfig = configManager.activeConfig
+        onStatusChanged?()
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
         _ = LoginItemManager.setEnabled(enabled)
         launchAtLogin = LoginItemManager.isEnabled
@@ -193,11 +199,16 @@ final class SmallDiffMacCoordinator {
         panelController.triggerRefineFromHotkey()
     }
 
-    func refineTextDirectly(_ text: String) async throws -> RefineOutcome {
+    func refineTextDirectly(_ text: String, style: RefineStyle? = nil) async throws -> RefineOutcome {
         configManager.reloadFromStorage()
         let cfg = configManager.activeConfig
         let key = configManager.readAPIKey()
-        return try await refineClient.refine(selectedText: text, config: cfg, apiKey: key)
+        return try await refineClient.refine(
+            selectedText: text,
+            style: style ?? cfg.defaultStyle,
+            config: cfg,
+            apiKey: key
+        )
     }
 
     func showMainWindow(tab: SmallDiffMainTab = .overview) {

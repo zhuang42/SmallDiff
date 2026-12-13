@@ -1,8 +1,8 @@
 import SwiftUI
 import SmallDiffCore
 
-/// Built-in interactive sandbox inside SmallDiff so users can immediately verify their active on-device
-/// model (Apple Intelligence or Local Ollama) on the canonical PRD examples with live Diff, Replace, and Undo.
+/// Built-in interactive workbench inside SmallDiff so users can immediately test Minimal vs Native
+/// refinement on both classic typos and Chinglish expressions with live Editorial Diff, Replace, and Undo.
 struct TryItPlaygroundView: View {
     let coordinator: SmallDiffMacCoordinator
 
@@ -10,47 +10,52 @@ struct TryItPlaygroundView: View {
         let id = UUID()
         let label: String
         let text: String
+        let recommendedStyle: RefineStyle
     }
 
     private let samples: [Sample] = [
-        Sample(label: "Spelling", text: "I’ll probally miss standup today."),
-        Sample(label: "Code + Question", text: "Can you explain me why retry_count is 3?"),
-        Sample(label: "Already Natural", text: "I might need another day.")
+        Sample(label: "Typo", text: "I’ll probally miss standup today.", recommendedStyle: .minimal),
+        Sample(label: "Chinglish PR", text: "Please help me review this PR when you are convenient.", recommendedStyle: .native),
+        Sample(label: "Chinglish Sync", text: "Can we make a quick sync? I have some questions want to discuss with you.", recommendedStyle: .native),
+        Sample(label: "Code + ?", text: "Can you explain me why retry_count is 3?", recommendedStyle: .minimal),
+        Sample(label: "Natural", text: "I might need another day.", recommendedStyle: .minimal)
     ]
 
-    @State private var draftText: String = "I’ll probally miss standup today."
+    @State private var draftText: String = "Please help me review this PR when you are convenient."
+    @State private var selectedStyle: RefineStyle = .native
     @State private var previousTextBeforeReplace: String?
     @State private var isLoading: Bool = false
-    @State private var showDiff: Bool = false
+    @State private var showDiff: Bool = true
     @State private var outcome: RefineOutcome?
     @State private var errorMessage: String?
     @State private var latencyMs: Int?
     @State private var inFlightTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Live Playground")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Live Workbench")
                         .font(.headline)
-                    Spacer()
-                    Text(coordinator.shortActiveModelLabel)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                    Text("Compare Minimal grammar fixes vs Native English rewrites before using SmallDiff in other apps.")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("Test your active model right here before using SmallDiff in TextEdit or Chrome. Pick a sample or type your own English sentence:")
-                    .font(.callout)
+                Spacer()
+                Text(coordinator.shortActiveModelLabel)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.secondary.opacity(0.13), in: Capsule())
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(samples) { sample in
                     Button(sample.label) {
                         cancelInFlight()
                         draftText = sample.text
+                        selectedStyle = sample.recommendedStyle
                         previousTextBeforeReplace = nil
                         outcome = nil
                         errorMessage = nil
@@ -59,13 +64,13 @@ struct TryItPlaygroundView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if let previous = previousTextBeforeReplace {
                     Button {
                         draftText = previous
                         previousTextBeforeReplace = nil
                     } label: {
-                        Label("Undo Replace", systemImage: "arrow.uturn.backward")
+                        Label("Undo", systemImage: "arrow.uturn.backward")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -73,21 +78,30 @@ struct TryItPlaygroundView: View {
             }
 
             TextEditor(text: $draftText)
-                .font(.system(size: 14))
+                .font(.system(size: 13.5))
                 .scrollContentBackground(.hidden)
-                .padding(10)
-                .frame(height: 112)
+                .padding(9)
+                .frame(height: 92)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                 )
 
-            HStack {
+            HStack(spacing: 10) {
+                Picker("", selection: $selectedStyle) {
+                    ForEach(RefineStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 152)
+
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Refining with \(coordinator.shortActiveModelLabel)…")
+                    Text(selectedStyle == .native ? "Rewriting…" : "Refining…")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -95,8 +109,8 @@ struct TryItPlaygroundView: View {
                         .buttonStyle(.bordered)
                 } else {
                     if let latencyMs {
-                        Text("Completed in \(latencyMs) ms")
-                            .font(.caption)
+                        Text("\(latencyMs) ms")
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -104,8 +118,8 @@ struct TryItPlaygroundView: View {
                         runRefine()
                     } label: {
                         HStack(spacing: 6) {
-                            SmallDiffMarkView(size: 14, monochrome: true)
-                            Text("Refine Text")
+                            SmallDiffMarkView(size: 13, monochrome: true)
+                            Text("Refine (\(selectedStyle.displayName))")
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -161,11 +175,21 @@ struct TryItPlaygroundView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Looks good")
                             .font(.headline)
-                        Text("Your text already reads naturally — no replacement needed.")
+                        Text(selectedStyle == .minimal
+                             ? "Grammar and spelling look clean."
+                             : "Already sounds natural and idiomatic.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if selectedStyle == .minimal {
+                        Button("Try Native") {
+                            selectedStyle = .native
+                            runRefine()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
                 .padding(14)
                 .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
@@ -174,36 +198,33 @@ struct TryItPlaygroundView: View {
                         .strokeBorder(Color.green.opacity(0.26), lineWidth: 1)
                 )
 
-            case .refined(_, let revised, let segments):
+            case .refined(_, let revised, _):
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text(showDiff ? "Word Diff" : "Refined Preview")
+                        Text(showDiff ? (outcome.isFullSentenceRewrite ? "Before / After" : "Word Diff") : "Clean Preview")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button {
                             showDiff.toggle()
                         } label: {
-                            Label(showDiff ? "Preview" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
+                            Label(showDiff ? "Clean" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
 
                     ScrollView {
-                        Group {
-                            if showDiff {
-                                Text(DiffAttributedText.render(segments: segments))
-                            } else {
-                                Text(revised)
-                            }
-                        }
-                        .font(.system(size: 14))
+                        EditorialDiffView(
+                            outcome: outcome,
+                            showDiff: showDiff,
+                            style: selectedStyle,
+                            fontSize: 13.5
+                        )
                         .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        .padding(9)
                     }
-                    .frame(maxHeight: 110)
+                    .frame(maxHeight: 120)
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
 
                     HStack {
@@ -236,18 +257,18 @@ struct TryItPlaygroundView: View {
     private func runRefine() {
         cancelInFlight()
         let text = draftText
+        let style = selectedStyle
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
         isLoading = true
         outcome = nil
         errorMessage = nil
-        showDiff = false
         latencyMs = nil
 
         let started = Date()
         inFlightTask = Task {
             do {
-                let result = try await coordinator.refineTextDirectly(text)
+                let result = try await coordinator.refineTextDirectly(text, style: style)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     isLoading = false

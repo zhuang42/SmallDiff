@@ -106,6 +106,7 @@ targets:
     sources:
       - path: SmallDiffiOSTests
       - path: SmallDiffKeyboard/Core
+      - path: SmallDiffKeyboard/Views
     dependencies:
       - target: SmallDiffiOS
       - package: SmallDiffCore
@@ -113,6 +114,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.ios.tests
         SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SMALLDIFF_IOS_TESTS"
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES

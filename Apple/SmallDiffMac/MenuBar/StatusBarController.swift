@@ -101,6 +101,32 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         toggleItem.state = coordinator.isEnabled ? .on : .off
         menu.addItem(toggleItem)
 
+        let styleParent = NSMenuItem(
+            title: "Default Style: \(coordinator.activeConfig.defaultStyle.displayName)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        let styleSubmenu = NSMenu(title: "Default Style")
+        let minimalItem = NSMenuItem(
+            title: "Minimal (Grammar & Spelling)",
+            action: #selector(handleSelectMinimalStyle),
+            keyEquivalent: ""
+        )
+        minimalItem.target = self
+        minimalItem.state = coordinator.activeConfig.defaultStyle == .minimal ? .on : .off
+        styleSubmenu.addItem(minimalItem)
+
+        let nativeItem = NSMenuItem(
+            title: "Native (Natural Local English)",
+            action: #selector(handleSelectNativeStyle),
+            keyEquivalent: ""
+        )
+        nativeItem.target = self
+        nativeItem.state = coordinator.activeConfig.defaultStyle == .native ? .on : .off
+        styleSubmenu.addItem(nativeItem)
+        styleParent.submenu = styleSubmenu
+        menu.addItem(styleParent)
+
         if !coordinator.isAccessibilityTrusted {
             let permTitle = coordinator.trustStatus == .staleAfterUpdate
                 ? "Refresh Accessibility Permission…"
@@ -183,6 +209,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func handleToggleEnabled() {
         coordinator.isEnabled.toggle()
         refreshAppearance()
+    }
+
+    @objc private func handleSelectMinimalStyle() {
+        coordinator.setDefaultStyle(.minimal)
+        rebuildMenu()
+    }
+
+    @objc private func handleSelectNativeStyle() {
+        coordinator.setDefaultStyle(.native)
+        rebuildMenu()
     }
 
     @objc private func handleOpenSetup() {

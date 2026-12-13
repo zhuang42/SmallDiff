@@ -75,15 +75,9 @@ struct SmallDiffMarkView: View {
                         .frame(width: w * 0.18, height: barH)
                         .position(x: w * 0.10 + w * 0.09, y: h * 0.50)
 
-                    // Highlighted emerald diff segment
+                    // Highlighted native accent diff segment
                     RoundedRectangle(cornerRadius: barH * 0.65)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.15, green: 0.84, blue: 0.60), Color(red: 0.09, green: 0.70, blue: 0.54)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .fill(Color.accentColor)
                         .frame(width: w * 0.35, height: barH * 1.3)
                         .position(x: w * 0.34 + w * 0.175, y: h * 0.50)
 
@@ -94,7 +88,7 @@ struct SmallDiffMarkView: View {
 
                     // Precision 4-point spark
                     SparkDiamondShape()
-                        .fill(Color(red: 0.20, green: 0.88, blue: 0.65))
+                        .fill(Color.accentColor)
                         .frame(width: w * 0.30, height: h * 0.30)
                         .position(x: w * 0.83, y: h * 0.35)
                 }

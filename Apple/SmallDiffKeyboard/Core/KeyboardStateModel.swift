@@ -10,6 +10,7 @@ final class KeyboardStateModel {
     private let configManager: ServiceConfigManager
 
     private(set) var sessionState: RefineSessionState = .idle
+    private(set) var activeStyle: RefineStyle = .minimal
     private(set) var currentSelectionAnchor: SelectionAnchor?
     private(set) var isSecureField: Bool = false
     var hasFullAccess: Bool
@@ -35,11 +36,15 @@ final class KeyboardStateModel {
         self.proxy = proxy
         self.configManager = configManager
         self.session = RefineSessionController(client: client, configManager: configManager)
+        self.activeStyle = configManager.activeConfig.defaultStyle
         self.hasFullAccess = hasFullAccess
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
 
         self.session.onStateChange = { [weak self] newState in
             self?.sessionState = newState
+        }
+        self.session.onStyleChange = { [weak self] newStyle in
+            self?.activeStyle = newStyle
         }
         syncSelectionFromProxy()
     }
@@ -48,6 +53,9 @@ final class KeyboardStateModel {
         self.hasFullAccess = hasFullAccess
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
         configManager.reloadFromStorage()
+        if !sessionState.isVisible {
+            activeStyle = configManager.activeConfig.defaultStyle
+        }
         syncSelectionFromProxy()
     }
 
@@ -92,6 +100,15 @@ final class KeyboardStateModel {
         session.requestRefine(
             anchor: anchor,
             isSecureField: isSecureField,
+            hasFullAccess: hasFullAccess
+        )
+    }
+
+    func switchStyle(_ newStyle: RefineStyle) {
+        syncSelectionFromProxy()
+        _ = session.switchStyle(
+            newStyle,
+            currentAnchor: currentSelectionAnchor,
             hasFullAccess: hasFullAccess
         )
     }

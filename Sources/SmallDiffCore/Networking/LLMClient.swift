@@ -5,11 +5,16 @@ import FoundationNetworking
 
 public protocol RefineServiceClient: Sendable {
     func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome
+    func refine(selectedText: String, style: RefineStyle, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome
     func testConnection(config: ServiceConfig, apiKey: String?) async throws -> ConnectionTestResult
     func listModels(config: ServiceConfig, apiKey: String?) async throws -> [DiscoveredModel]
 }
 
 public extension RefineServiceClient {
+    func refine(selectedText: String, style: RefineStyle, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
+        try await refine(selectedText: selectedText, config: config, apiKey: apiKey)
+    }
+
     func listModels(config: ServiceConfig, apiKey: String?) async throws -> [DiscoveredModel] {
         []
     }
@@ -22,8 +27,18 @@ public final class LLMClient: RefineServiceClient, Sendable {
         self.transport = transport
     }
 
-    /// Sends ONLY `selectedText` to the configured LLM endpoint. No surrounding context is accepted or sent.
+    /// Sends ONLY `selectedText` to the configured LLM endpoint using `config.defaultStyle`.
     public func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
+        try await refine(selectedText: selectedText, style: config.defaultStyle, config: config, apiKey: apiKey)
+    }
+
+    /// Sends ONLY `selectedText` to the configured LLM endpoint with an explicit `RefineStyle` (`minimal` or `native`).
+    public func refine(
+        selectedText: String,
+        style: RefineStyle,
+        config: ServiceConfig,
+        apiKey: String?
+    ) async throws -> RefineOutcome {
         guard !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RefineError.emptySelection
         }
@@ -38,6 +53,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
         case .ollama:
             return try await refineViaOllama(
                 selectedText: selectedText,
+                style: style,
                 baseURL: baseURL,
                 model: model,
                 timeout: config.timeoutSeconds,
@@ -46,6 +62,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
         case .openAICompatible:
             return try await refineViaOpenAI(
                 selectedText: selectedText,
+                style: style,
                 baseURL: baseURL,
                 model: model,
                 timeout: config.timeoutSeconds,
@@ -207,6 +224,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
 
     private func refineViaOllama(
         selectedText: String,
+        style: RefineStyle,
         baseURL: URL,
         model: String,
         timeout: TimeInterval,
@@ -215,6 +233,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
         do {
             return try await sendOllamaChatRequest(
                 selectedText: selectedText,
+                style: style,
                 baseURL: baseURL,
                 model: model,
                 timeout: timeout,
@@ -225,6 +244,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
             where statusCode == 400 && message.lowercased().contains("think") {
             return try await sendOllamaChatRequest(
                 selectedText: selectedText,
+                style: style,
                 baseURL: baseURL,
                 model: model,
                 timeout: timeout,
@@ -236,6 +256,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
 
     private func sendOllamaChatRequest(
         selectedText: String,
+        style: RefineStyle,
         baseURL: URL,
         model: String,
         timeout: TimeInterval,
@@ -251,7 +272,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
                 "temperature": 0.1
             ],
             "messages": [
-                ["role": "system", "content": RefinePromptBuilder.systemPrompt],
+                ["role": "system", "content": RefinePromptBuilder.systemPrompt(for: style)],
                 ["role": "user", "content": RefinePromptBuilder.userPrompt(for: selectedText)]
             ]
         ]
@@ -405,6 +426,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
 
     private func refineViaOpenAI(
         selectedText: String,
+        style: RefineStyle,
         baseURL: URL,
         model: String,
         timeout: TimeInterval,
@@ -413,6 +435,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
         do {
             return try await sendOpenAIChatRequest(
                 selectedText: selectedText,
+                style: style,
                 baseURL: baseURL,
                 model: model,
                 timeout: timeout,
@@ -423,6 +446,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
             where statusCode == 400 && message.lowercased().contains("response_format") {
             return try await sendOpenAIChatRequest(
                 selectedText: selectedText,
+                style: style,
                 baseURL: baseURL,
                 model: model,
                 timeout: timeout,
@@ -434,6 +458,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
 
     private func sendOpenAIChatRequest(
         selectedText: String,
+        style: RefineStyle,
         baseURL: URL,
         model: String,
         timeout: TimeInterval,
@@ -445,7 +470,7 @@ public final class LLMClient: RefineServiceClient, Sendable {
             "model": model,
             "temperature": 0.1,
             "messages": [
-                ["role": "system", "content": RefinePromptBuilder.systemPrompt],
+                ["role": "system", "content": RefinePromptBuilder.systemPrompt(for: style)],
                 ["role": "user", "content": RefinePromptBuilder.userPrompt(for: selectedText)]
             ]
         ]

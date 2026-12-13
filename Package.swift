@@ -11,12 +11,21 @@ let package = Package(
         .library(
             name: "SmallDiffCore",
             targets: ["SmallDiffCore"]
+        ),
+        .executable(
+            name: "SmallDiffEval",
+            targets: ["SmallDiffEval"]
         )
     ],
     targets: [
         .target(
             name: "SmallDiffCore",
             path: "Sources/SmallDiffCore"
+        ),
+        .executableTarget(
+            name: "SmallDiffEval",
+            dependencies: ["SmallDiffCore"],
+            path: "Sources/SmallDiffEval"
         ),
         .testTarget(
             name: "SmallDiffCoreTests",

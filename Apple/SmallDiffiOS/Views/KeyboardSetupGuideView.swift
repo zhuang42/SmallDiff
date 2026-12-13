@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct KeyboardSetupGuideView: View {
-    @State private var practiceText = "I’ll probally miss standup today.\nCan you explain me why retry_count is 3?\nI might need another day."
+    @State private var practiceText = "Please help me review this PR when you are convenient.\nI’ll probally miss standup today.\nI might need another day."
 
     var body: some View {
         NavigationStack {
@@ -18,7 +18,7 @@ struct KeyboardSetupGuideView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("SmallDiff Keyboard")
                                 .font(.headline)
-                            Text("Minimal inline English refinement inside Notes, Messages, and any app that supports custom keyboards.")
+                            Text("Inline English refinement with Minimal and Native styles inside Notes, Messages, and any app supporting custom keyboards.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

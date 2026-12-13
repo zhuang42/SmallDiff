@@ -127,24 +127,21 @@ struct MacSettingsView: View {
                     kind: .appleOnDevice,
                     title: "Apple Intelligence",
                     subtitle: appleAvailability.isReady ? "On-Device • Ready" : appleAvailability.badgeText,
-                    icon: "cpu",
-                    badgeColor: appleAvailability.isReady ? .green : .secondary
+                    icon: "cpu"
                 )
 
                 providerCard(
                     kind: .ollama,
                     title: "Local Ollama",
                     subtitle: "On-Device • M2",
-                    icon: "desktopcomputer",
-                    badgeColor: .blue
+                    icon: "desktopcomputer"
                 )
 
                 providerCard(
                     kind: .openAICompatible,
                     title: "OpenAI API",
                     subtitle: "Custom / Cloud",
-                    icon: "network",
-                    badgeColor: .purple
+                    icon: "network"
                 )
             }
         }
@@ -154,8 +151,7 @@ struct MacSettingsView: View {
         kind: ProviderKind,
         title: String,
         subtitle: String,
-        icon: String,
-        badgeColor: Color
+        icon: String
     ) -> some View {
         let isSelected = provider == kind
         return Button {
@@ -165,7 +161,7 @@ struct MacSettingsView: View {
                 HStack {
                     Image(systemName: icon)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.accentColor : badgeColor)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                     Spacer()
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")
@@ -423,7 +419,8 @@ struct MacSettingsView: View {
         let draft = ServiceConfig(
             provider: provider,
             baseURLString: baseURLString,
-            modelName: modelName
+            modelName: modelName,
+            defaultStyle: configManager.activeConfig.defaultStyle
         )
         let key = apiKey
         Task {

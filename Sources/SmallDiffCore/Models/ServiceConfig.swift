@@ -92,31 +92,53 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
     public var baseURLString: String
     public var modelName: String
     public var timeoutSeconds: TimeInterval
+    public var defaultStyle: RefineStyle
 
     public init(
         provider: ProviderKind,
         baseURLString: String,
         modelName: String,
-        timeoutSeconds: TimeInterval = 15
+        timeoutSeconds: TimeInterval = 15,
+        defaultStyle: RefineStyle = .minimal
     ) {
         self.provider = provider
         self.baseURLString = baseURLString
         self.modelName = modelName
         self.timeoutSeconds = timeoutSeconds
+        self.defaultStyle = defaultStyle
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case provider
+        case baseURLString
+        case modelName
+        case timeoutSeconds
+        case defaultStyle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.provider = try container.decode(ProviderKind.self, forKey: .provider)
+        self.baseURLString = try container.decode(String.self, forKey: .baseURLString)
+        self.modelName = try container.decode(String.self, forKey: .modelName)
+        self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 15
+        self.defaultStyle = try container.decodeIfPresent(RefineStyle.self, forKey: .defaultStyle) ?? .minimal
     }
 
     public static let appleOnDeviceDefault = ServiceConfig(
         provider: .appleOnDevice,
         baseURLString: "apple://on-device",
         modelName: "Apple System Language Model",
-        timeoutSeconds: 15
+        timeoutSeconds: 15,
+        defaultStyle: .minimal
     )
 
     public static let macOSDefault = ServiceConfig(
         provider: .ollama,
         baseURLString: "http://127.0.0.1:11434",
         modelName: "gemma4:e4b",
-        timeoutSeconds: 15
+        timeoutSeconds: 15,
+        defaultStyle: .minimal
     )
 
     public static let iOSDefault = ServiceConfig(
