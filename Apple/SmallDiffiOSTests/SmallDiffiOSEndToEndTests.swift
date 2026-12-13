@@ -146,7 +146,7 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, client: client)
 
         model.tapRefine()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil { !model.sessionState.isLoading }
 
         // Before confirmation, original text in Notes/Messages MUST remain untouched.
         XCTAssertEqual(proxy.fullText, originalFull)
@@ -187,7 +187,7 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, client: client)
 
         model.tapRefine()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil { !model.sessionState.isLoading }
         XCTAssertEqual(proxy.fullText, original)
         if case .error(_, .localNetworkUnavailable, false) = model.sessionState {
             // Expected
@@ -196,7 +196,7 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         }
 
         model.retry()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil { !model.sessionState.isLoading }
         XCTAssertTrue(model.confirmReplace())
         XCTAssertEqual(proxy.fullText, "Can you explain to me why retry_count is 3?")
     }
@@ -215,7 +215,7 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, client: client)
 
         model.tapRefine()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil { !model.sessionState.isLoading }
         XCTAssertTrue(model.sessionState.canReplace)
 
         // Simulate switching to a different input field (documentIdentifier changes).
@@ -236,5 +236,17 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         model.tapRefine()
         XCTAssertEqual(client.callCount, 0)
         XCTAssertEqual(model.sessionState, .idle)
+    }
+
+    private func waitUntil(
+        timeoutSeconds: TimeInterval = 3.0,
+        condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("Timed out waiting for async keyboard state")
     }
 }

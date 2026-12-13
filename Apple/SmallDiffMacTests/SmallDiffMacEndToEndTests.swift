@@ -40,8 +40,11 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         textView.allowsUndo = true
         window.contentView = textView
+        window.makeFirstResponder(textView)
+
         let initialFullText = "Prefix. I’ll probally miss standup today. Suffix."
         textView.string = initialFullText
+        XCTAssertNotNil(textView.undoManager)
         textView.undoManager?.removeAllActions()
 
         let selectedSubstring = "I’ll probally miss standup today."
@@ -66,7 +69,7 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         )
 
         XCTAssertTrue(session.requestRefine(anchor: anchor, isSecureField: false))
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil { !session.state.isLoading }
 
         // Before user confirms Replace, original text MUST remain completely unchanged.
         XCTAssertEqual(textView.string, initialFullText)
@@ -115,5 +118,17 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
 
         // Original text must remain completely untouched (no blind paste!).
         XCTAssertEqual(textView.string, "I’ll probally miss standup today.")
+    }
+
+    private func waitUntil(
+        timeoutSeconds: TimeInterval = 3.0,
+        condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("Timed out waiting for async refinement state")
     }
 }
