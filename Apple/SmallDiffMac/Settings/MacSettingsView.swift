@@ -60,7 +60,7 @@ struct MacSettingsView: View {
                         .foregroundStyle(isError ? .red : .green)
                     Text(statusMessage)
                         .font(.callout)
-                        .foregroundStyle(isError ? .red : .primary)
+                        .foregroundStyle(isError ? Color.red : Color.primary)
                 }
             }
 

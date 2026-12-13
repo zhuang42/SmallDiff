@@ -140,7 +140,7 @@ struct SmallDiffMacApp: App {
                         : "Accessibility Permission Needed"
                 )
                 .font(.caption)
-                .foregroundStyle(coordinator.isAccessibilityTrusted ? .secondary : .orange)
+                .foregroundStyle(coordinator.isAccessibilityTrusted ? Color.secondary : Color.orange)
 
                 Divider()
 
