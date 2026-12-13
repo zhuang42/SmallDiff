@@ -104,6 +104,22 @@ public final class ServiceConfigManager: @unchecked Sendable {
         }
     }
 
+    /// Queries the draft server for available models (Ollama `/api/tags` or OpenAI `/v1/models`).
+    public func fetchAvailableModels(
+        draftConfig: ServiceConfig,
+        draftAPIKey: String?
+    ) async -> Result<[DiscoveredModel], RefineError> {
+        let normalizedKey = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let models = try await client.listModels(config: draftConfig, apiKey: normalizedKey)
+            return .success(models)
+        } catch let error as RefineError {
+            return .failure(error)
+        } catch {
+            return .failure(.networkUnavailable(error.localizedDescription))
+        }
+    }
+
     private func persistActive(config: ServiceConfig, apiKey: String?) throws {
         let encoded = try JSONEncoder().encode(config)
         if let apiKey, !apiKey.isEmpty {

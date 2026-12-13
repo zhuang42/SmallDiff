@@ -8,6 +8,8 @@ struct IOSSettingsView: View {
     @State private var baseURLString: String
     @State private var modelName: String
     @State private var apiKey: String
+    @State private var discoveredModels: [DiscoveredModel] = []
+    @State private var isLoadingModels = false
     @State private var isTesting = false
     @State private var statusMessage: String?
     @State private var isError = false
@@ -15,7 +17,8 @@ struct IOSSettingsView: View {
     init(configManager: ServiceConfigManager) {
         self.configManager = configManager
         let active = configManager.activeConfig
-        _provider = State(initialValue: active.provider)
+        let safeProvider = ProviderKind.networkProviders.contains(active.provider) ? active.provider : .openAICompatible
+        _provider = State(initialValue: safeProvider)
         _baseURLString = State(initialValue: active.baseURLString)
         _modelName = State(initialValue: active.modelName)
         _apiKey = State(initialValue: configManager.readAPIKey() ?? "")
@@ -24,16 +27,32 @@ struct IOSSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Quick Presets") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(ServicePreset.iOSPresets) { preset in
+                                Button(preset.displayName) {
+                                    applyPreset(preset)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
                 Section("Model Service") {
                     Picker("Provider", selection: $provider) {
-                        ForEach(ProviderKind.allCases, id: \.self) { kind in
+                        ForEach(ProviderKind.networkProviders, id: \.self) { kind in
                             Text(kind.displayName).tag(kind)
                         }
                     }
                     .onChange(of: provider) { _, newKind in
+                        discoveredModels = []
                         if newKind == .ollama && baseURLString == ServiceConfig.iOSDefault.baseURLString {
-                            baseURLString = "http://192.168.1.10:11434"
-                            modelName = "llama3.2"
+                            baseURLString = ServicePreset.lanOllama.config.baseURLString
+                            modelName = ServicePreset.lanOllama.config.modelName
                         } else if newKind == .openAICompatible && baseURLString.contains(":11434") {
                             baseURLString = ServiceConfig.iOSDefault.baseURLString
                             modelName = ServiceConfig.iOSDefault.modelName
@@ -45,9 +64,29 @@ struct IOSSettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    TextField("Model Name", text: $modelName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    HStack {
+                        TextField("Model Name", text: $modelName)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        Button(action: fetchModels) {
+                            if isLoadingModels {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                        }
+                        .disabled(isLoadingModels)
+                        .accessibilityLabel("Fetch Available Models")
+                    }
+
+                    if !discoveredModels.isEmpty {
+                        Picker("Pick Model", selection: $modelName) {
+                            ForEach(discoveredModels) { model in
+                                Text(model.displayLabel).tag(model.id)
+                            }
+                        }
+                    }
 
                     SecureField("API Key (Optional, Keychain)", text: $apiKey)
                         .textInputAutocapitalization(.never)
@@ -59,7 +98,7 @@ struct IOSSettingsView: View {
                         Text("Run Ollama on your Mac bound to your LAN interface (for example `OLLAMA_HOST=0.0.0.0:11434 ollama serve` or enable 'Expose Ollama to the network' in Ollama Settings), then enter `http://<Mac-LAN-IP>:11434`.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("Tapping Test & Save below also triggers iOS's Local Network permission prompt in the foreground so the keyboard extension can reach your Mac.")
+                        Text("Tapping Test & Save (or Fetch Models) runs in the foreground to trigger iOS's Local Network permission prompt so the keyboard extension can reach your Mac.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -83,7 +122,7 @@ struct IOSSettingsView: View {
                     if let statusMessage {
                         Label(statusMessage, systemImage: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
                             .font(.footnote)
-                            .foregroundStyle(isError ? .red : .green)
+                            .foregroundStyle(isError ? Color.red : Color.green)
                     }
                 } footer: {
                     Text("If connection test fails, your active service is kept unchanged.")
@@ -107,6 +146,53 @@ struct IOSSettingsView: View {
         }
     }
 
+    private func applyPreset(_ preset: ServicePreset) {
+        let cfg = preset.config
+        provider = cfg.provider
+        baseURLString = cfg.baseURLString
+        modelName = cfg.modelName
+        discoveredModels = []
+        statusMessage = nil
+    }
+
+    private func fetchModels() {
+        isLoadingModels = true
+        statusMessage = nil
+        let draft = ServiceConfig(provider: provider, baseURLString: baseURLString, modelName: modelName)
+        let key = apiKey
+        Task {
+            if let validURL = draft.normalizedBaseURL,
+               let probe = await LocalNetworkHelper.probeIfLocalNetwork(url: validURL),
+               probe == .permissionDenied {
+                await MainActor.run {
+                    isLoadingModels = false
+                    isError = true
+                    statusMessage = "Local Network permission denied. Enable it in iOS Settings → Privacy & Security → Local Network."
+                }
+                return
+            }
+
+            let result = await configManager.fetchAvailableModels(draftConfig: draft, draftAPIKey: key)
+            await MainActor.run {
+                isLoadingModels = false
+                switch result {
+                case .success(let models):
+                    discoveredModels = models
+                    if let first = models.first, !models.contains(where: { $0.id == modelName }) {
+                        modelName = first.id
+                    }
+                    isError = models.isEmpty
+                    statusMessage = models.isEmpty
+                        ? "Connected, but no models were listed."
+                        : "Found \(models.count) available model(s)."
+                case .failure(let error):
+                    isError = true
+                    statusMessage = error.userMessage
+                }
+            }
+        }
+    }
+
     private func testAndSave() {
         isTesting = true
         statusMessage = nil
@@ -119,7 +205,6 @@ struct IOSSettingsView: View {
         let key = apiKey
 
         Task {
-            // For LAN Ollama URLs, run foreground Local Network probe first (Apple TN3179).
             if let validURL = draft.normalizedBaseURL,
                let probe = await LocalNetworkHelper.probeIfLocalNetwork(url: validURL) {
                 switch probe {
@@ -133,7 +218,6 @@ struct IOSSettingsView: View {
                     }
                     return
                 case .unreachable:
-                    // Proceed to full HTTP test so exact error reason is reported consistently.
                     break
                 }
             }

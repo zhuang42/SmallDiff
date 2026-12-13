@@ -6,6 +6,23 @@ public enum RefineResponseParser {
         let text: String?
     }
 
+    /// Builds a validated `RefineOutcome` from structured fields (used by JSON parser and Apple FoundationModels `@Generable`).
+    public static func buildOutcome(looksGood: Bool, revisedText: String, originalText: String) throws -> RefineOutcome {
+        if looksGood {
+            return .looksGood
+        }
+        let cleaned = stripEchoedInputTags(stripThinkingBlocks(revisedText))
+        if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw RefineError.emptyResponse
+        }
+        let aligned = restoreOuterWhitespace(from: originalText, to: cleaned)
+        if aligned == originalText {
+            return .looksGood
+        }
+        let segments = WordDiffEngine.diff(original: originalText, revised: aligned)
+        return .refined(original: originalText, revised: aligned, segments: segments)
+    }
+
     public static func parse(rawContent: String, originalText: String) throws -> RefineOutcome {
         let withoutThinking = stripThinkingBlocks(rawContent)
         let stripped = stripMarkdownCodeFences(withoutThinking).trimmingCharacters(in: .whitespacesAndNewlines)

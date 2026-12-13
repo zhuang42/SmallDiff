@@ -135,4 +135,51 @@ final class LLMClientTests: XCTestCase {
         XCTAssertEqual(outcome, .looksGood)
         XCTAssertEqual(callCount, 2)
     }
+
+    func testOllamaListModelsFormatsParameterSizeAndBytes() async throws {
+        let transport = MockHTTPTransport { request, _ in
+            let tagsBody = """
+            {
+              "models": [
+                {"name": "qwen3:8b", "size": 5200000000, "details": {"parameter_size": "8.2B"}},
+                {"name": "gemma4:e4b", "size": 2700000000, "details": {"parameter_size": "4.6B"}}
+              ]
+            }
+            """
+            let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(tagsBody.utf8), http)
+        }
+
+        let client = LLMClient(transport: transport)
+        let models = try await client.listModels(config: .macOSDefault, apiKey: nil)
+        XCTAssertEqual(models.map(\.id), ["gemma4:e4b", "qwen3:8b"])
+        XCTAssertEqual(models[0].detail, "4.6B • 2.7 GB")
+        XCTAssertEqual(models[1].detail, "8.2B • 5.2 GB")
+    }
+
+    func testOpenAIListModelsFiltersNonChatModelsAndMeasuresLatency() async throws {
+        let transport = MockHTTPTransport { request, _ in
+            let body = """
+            {
+              "data": [
+                {"id": "gpt-6-luna"},
+                {"id": "gpt-6.1-terra"},
+                {"id": "text-embedding-3-small"},
+                {"id": "whisper-1"},
+                {"id": "tts-1"}
+              ]
+            }
+            """
+            let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), http)
+        }
+
+        let client = LLMClient(transport: transport)
+        let models = try await client.listModels(config: .iOSDefault, apiKey: "sk-test")
+        XCTAssertEqual(models.map(\.id), ["gpt-6-luna", "gpt-6.1-terra"])
+
+        let testResult = try await client.testConnection(config: .iOSDefault, apiKey: "sk-test")
+        XCTAssertNotNil(testResult.latencyMilliseconds)
+        XCTAssertEqual(ServiceConfig.iOSDefault.modelName, "gpt-6-luna")
+    }
 }

@@ -225,4 +225,21 @@ final class RefineSessionControllerTests: XCTestCase {
         let prep = controller.prepareReplacement(currentAnchor: anchor)
         XCTAssertEqual(prep, .success("Can you explain to me why retry_count is 3?"))
     }
+
+    func testOnDeviceProviderSkipsExternalConsentGate() async throws {
+        let client = StubRefineClient()
+        client.onRefine = { _, _, _ in .looksGood }
+        let (controller, _, _) = makeHarness(defaultConfig: ServicePreset.appleOnDevice.config, client: client)
+        let anchor = SelectionAnchor(sourceID: "textedit-ondevice", selectedText: "I might need another day.")
+
+        XCTAssertTrue(controller.requestRefine(anchor: anchor, isSecureField: false))
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(client.callCount, 1)
+        if case .preview(_, .looksGood, _, false) = controller.state {
+            // Expected
+        } else {
+            XCTFail("Expected direct looksGood preview without consent prompt, got \(controller.state)")
+        }
+    }
 }

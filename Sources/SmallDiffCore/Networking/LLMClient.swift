@@ -6,6 +6,13 @@ import FoundationNetworking
 public protocol RefineServiceClient: Sendable {
     func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome
     func testConnection(config: ServiceConfig, apiKey: String?) async throws -> ConnectionTestResult
+    func listModels(config: ServiceConfig, apiKey: String?) async throws -> [DiscoveredModel]
+}
+
+public extension RefineServiceClient {
+    func listModels(config: ServiceConfig, apiKey: String?) async throws -> [DiscoveredModel] {
+        []
+    }
 }
 
 public final class LLMClient: RefineServiceClient, Sendable {
@@ -20,6 +27,10 @@ public final class LLMClient: RefineServiceClient, Sendable {
         guard !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RefineError.emptySelection
         }
+        guard config.provider.requiresNetworkEndpoint else {
+            throw RefineError.invalidConfiguration("Apple Intelligence on-device provider is only available on macOS 26+.")
+        }
+
         let baseURL = try config.validatedURL()
         let model = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -40,13 +51,19 @@ public final class LLMClient: RefineServiceClient, Sendable {
                 timeout: config.timeoutSeconds,
                 apiKey: apiKey
             )
+        case .appleOnDevice:
+            throw RefineError.invalidConfiguration("Apple Intelligence on-device provider requires MacHybridRefineClient.")
         }
     }
 
     public func testConnection(config: ServiceConfig, apiKey: String?) async throws -> ConnectionTestResult {
+        guard config.provider.requiresNetworkEndpoint else {
+            throw RefineError.invalidConfiguration("Apple Intelligence on-device provider is only available on macOS 26+.")
+        }
         let baseURL = try config.validatedURL()
         let model = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let locality = EndpointTrust.classify(url: baseURL)
+        let startedAt = Date()
 
         switch config.provider {
         case .ollama:
@@ -55,13 +72,43 @@ public final class LLMClient: RefineServiceClient, Sendable {
                 model: model,
                 locality: locality,
                 timeout: min(config.timeoutSeconds, 10),
-                apiKey: apiKey
+                apiKey: apiKey,
+                startedAt: startedAt
             )
         case .openAICompatible:
             return try await testOpenAIConnection(
                 baseURL: baseURL,
                 model: model,
                 locality: locality,
+                timeout: min(config.timeoutSeconds, 10),
+                apiKey: apiKey,
+                startedAt: startedAt
+            )
+        case .appleOnDevice:
+            throw RefineError.invalidConfiguration("Apple Intelligence on-device provider requires MacHybridRefineClient.")
+        }
+    }
+
+    /// Dynamically discovers available models from Ollama (`/api/tags`) or OpenAI-compatible (`/v1/models`).
+    public func listModels(config: ServiceConfig, apiKey: String?) async throws -> [DiscoveredModel] {
+        switch config.provider {
+        case .appleOnDevice:
+            return [DiscoveredModel(id: "Apple System Language Model", detail: "On-Device")]
+        case .ollama:
+            guard let baseURL = config.normalizedBaseURL else {
+                throw RefineError.invalidConfiguration("Enter a valid Ollama server URL first.")
+            }
+            return try await listOllamaModels(
+                baseURL: baseURL,
+                timeout: min(config.timeoutSeconds, 10),
+                apiKey: apiKey
+            )
+        case .openAICompatible:
+            guard let baseURL = config.normalizedBaseURL else {
+                throw RefineError.invalidConfiguration("Enter a valid API server URL first.")
+            }
+            return try await listOpenAIModels(
+                baseURL: baseURL,
                 timeout: min(config.timeoutSeconds, 10),
                 apiKey: apiKey
             )
@@ -82,13 +129,23 @@ public final class LLMClient: RefineServiceClient, Sendable {
         return URL(string: raw + path) ?? base.appendingPathComponent(path)
     }
 
-    private func testOllamaConnection(
+    private struct OllamaTagsResponse: Decodable {
+        struct Details: Decodable {
+            let parameter_size: String?
+        }
+        struct ModelItem: Decodable {
+            let name: String
+            let size: Int64?
+            let details: Details?
+        }
+        let models: [ModelItem]?
+    }
+
+    private func listOllamaModels(
         baseURL: URL,
-        model: String,
-        locality: EndpointLocality,
         timeout: TimeInterval,
         apiKey: String?
-    ) async throws -> ConnectionTestResult {
+    ) async throws -> [DiscoveredModel] {
         let tagsURL = ollamaURL(base: baseURL, path: "/api/tags")
         var request = URLRequest(url: tagsURL)
         request.httpMethod = "GET"
@@ -97,16 +154,37 @@ public final class LLMClient: RefineServiceClient, Sendable {
         let (data, response) = try await transport.send(request, timeout: timeout)
         try validateHTTPStatus(response: response, data: data)
 
-        struct OllamaTagsResponse: Decodable {
-            struct ModelItem: Decodable { let name: String }
-            let models: [ModelItem]?
-        }
-
         guard let decoded = try? JSONDecoder().decode(OllamaTagsResponse.self, from: data) else {
             throw RefineError.invalidResponse("Connected, but response was not valid Ollama /api/tags JSON.")
         }
 
-        let names = (decoded.models ?? []).map(\.name)
+        let items = decoded.models ?? []
+        return items.map { item in
+            var parts: [String] = []
+            if let param = item.details?.parameter_size, !param.isEmpty {
+                parts.append(param)
+            }
+            if let size = item.size, size > 0 {
+                parts.append(Self.formatByteSize(size))
+            }
+            return DiscoveredModel(
+                id: item.name,
+                detail: parts.isEmpty ? nil : parts.joined(separator: " • ")
+            )
+        }
+        .sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
+    }
+
+    private func testOllamaConnection(
+        baseURL: URL,
+        model: String,
+        locality: EndpointLocality,
+        timeout: TimeInterval,
+        apiKey: String?,
+        startedAt: Date
+    ) async throws -> ConnectionTestResult {
+        let models = try await listOllamaModels(baseURL: baseURL, timeout: timeout, apiKey: apiKey)
+        let names = models.map(\.id)
         let matched = names.contains { candidate in
             candidate == model || candidate == "\(model):latest" || candidate.split(separator: ":").first.map(String.init) == model
         }
@@ -117,11 +195,13 @@ public final class LLMClient: RefineServiceClient, Sendable {
             throw RefineError.invalidConfiguration(availableHint)
         }
 
+        let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
         return ConnectionTestResult(
             endpointDescription: EndpointTrust.normalizedOrigin(for: baseURL) ?? baseURL.absoluteString,
             modelName: model,
             locality: locality,
-            detail: "Connected to Ollama (\(model))."
+            detail: "Connected to Ollama (\(model)) • \(elapsedMs) ms.",
+            latencyMilliseconds: elapsedMs
         )
     }
 
@@ -218,12 +298,51 @@ public final class LLMClient: RefineServiceClient, Sendable {
         return URL(string: raw + "/v1/" + endpoint) ?? base
     }
 
+    private static let excludedNonChatKeywords: [String] = [
+        "embedding", "whisper", "tts", "dall-e", "moderation",
+        "realtime", "transcribe", "sora", "omni-moderation", "babbage", "davinci"
+    ]
+
+    private func listOpenAIModels(
+        baseURL: URL,
+        timeout: TimeInterval,
+        apiKey: String?
+    ) async throws -> [DiscoveredModel] {
+        let modelsURL = openAIURL(base: baseURL, endpoint: "models")
+        var request = URLRequest(url: modelsURL)
+        request.httpMethod = "GET"
+        applyAuthHeader(to: &request, apiKey: apiKey)
+
+        let (data, response) = try await transport.send(request, timeout: timeout)
+        try validateHTTPStatus(response: response, data: data)
+
+        struct OpenAIModelsResponse: Decodable {
+            struct Item: Decodable { let id: String }
+            let data: [Item]?
+        }
+
+        guard let decoded = try? JSONDecoder().decode(OpenAIModelsResponse.self, from: data) else {
+            throw RefineError.invalidResponse("Server did not return a standard /models JSON list.")
+        }
+
+        let ids = (decoded.data ?? []).map(\.id)
+        let filtered = ids.filter { id in
+            let lower = id.lowercased()
+            return !Self.excludedNonChatKeywords.contains { lower.contains($0) }
+        }
+        let uniqueSorted = Array(Set(filtered)).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+        return uniqueSorted.map { DiscoveredModel(id: $0) }
+    }
+
     private func testOpenAIConnection(
         baseURL: URL,
         model: String,
         locality: EndpointLocality,
         timeout: TimeInterval,
-        apiKey: String?
+        apiKey: String?,
+        startedAt: Date
     ) async throws -> ConnectionTestResult {
         let modelsURL = openAIURL(base: baseURL, endpoint: "models")
         var request = URLRequest(url: modelsURL)
@@ -235,11 +354,13 @@ public final class LLMClient: RefineServiceClient, Sendable {
             throw RefineError.unauthorized(response.statusCode)
         }
         if (200...299).contains(response.statusCode) {
+            let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
             return ConnectionTestResult(
                 endpointDescription: EndpointTrust.normalizedOrigin(for: baseURL) ?? baseURL.absoluteString,
                 modelName: model,
                 locality: locality,
-                detail: "Connected to API (\(model))."
+                detail: "Connected to API (\(model)) • \(elapsedMs) ms.",
+                latencyMilliseconds: elapsedMs
             )
         }
 
@@ -261,20 +382,24 @@ public final class LLMClient: RefineServiceClient, Sendable {
             probe.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (probeData, probeResponse) = try await transport.send(probe, timeout: timeout)
             try validateHTTPStatus(response: probeResponse, data: probeData)
+            let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
             return ConnectionTestResult(
                 endpointDescription: EndpointTrust.normalizedOrigin(for: baseURL) ?? baseURL.absoluteString,
                 modelName: model,
                 locality: locality,
-                detail: "Connected to API (\(model))."
+                detail: "Connected to API (\(model)) • \(elapsedMs) ms.",
+                latencyMilliseconds: elapsedMs
             )
         }
 
         try validateHTTPStatus(response: response, data: data)
+        let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
         return ConnectionTestResult(
             endpointDescription: EndpointTrust.normalizedOrigin(for: baseURL) ?? baseURL.absoluteString,
             modelName: model,
             locality: locality,
-            detail: "Connected."
+            detail: "Connected • \(elapsedMs) ms.",
+            latencyMilliseconds: elapsedMs
         )
     }
 
@@ -387,5 +512,14 @@ public final class LLMClient: RefineServiceClient, Sendable {
             return String(raw.prefix(160))
         }
         return ""
+    }
+
+    private static func formatByteSize(_ bytes: Int64) -> String {
+        let gb = Double(bytes) / 1_000_000_000.0
+        if gb >= 1.0 {
+            return String(format: "%.1f GB", gb)
+        }
+        let mb = Double(bytes) / 1_000_000.0
+        return String(format: "%.0f MB", max(1, mb))
     }
 }

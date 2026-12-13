@@ -33,7 +33,7 @@ final class SmallDiffMacCoordinator {
     init() {
         let storage = UserDefaultsConfigStorage()
         let secrets = KeychainSecretStore()
-        let client = LLMClient()
+        let client = MacHybridRefineClient()
         let configManager = ServiceConfigManager(
             storage: storage,
             secretStore: secrets,

@@ -97,26 +97,28 @@ public final class RefineSessionController {
 
         configManager.reloadFromStorage()
         let config = configManager.activeConfig
-        let url: URL
-        do {
-            url = try config.validatedURL()
-        } catch let error as RefineError {
-            state = .error(anchor: anchor, error: error, isSelectionStale: false)
-            return true
-        } catch {
-            state = .error(anchor: anchor, error: .invalidConfiguration(error.localizedDescription), isSelectionStale: false)
-            return true
-        }
+        if config.provider.requiresNetworkEndpoint {
+            let url: URL
+            do {
+                url = try config.validatedURL()
+            } catch let error as RefineError {
+                state = .error(anchor: anchor, error: error, isSelectionStale: false)
+                return true
+            } catch {
+                state = .error(anchor: anchor, error: .invalidConfiguration(error.localizedDescription), isSelectionStale: false)
+                return true
+            }
 
-        if EndpointTrust.requiresExternalConsent(for: url),
-           let originKey = EndpointTrust.normalizedOrigin(for: url),
-           !configManager.hasConsented(toOrigin: originKey) {
-            state = .awaitingExternalConsent(
-                destination: config.displayDestination,
-                originKey: originKey,
-                anchor: anchor
-            )
-            return true
+            if EndpointTrust.requiresExternalConsent(for: url),
+               let originKey = EndpointTrust.normalizedOrigin(for: url),
+               !configManager.hasConsented(toOrigin: originKey) {
+                state = .awaitingExternalConsent(
+                    destination: config.displayDestination,
+                    originKey: originKey,
+                    anchor: anchor
+                )
+                return true
+            }
         }
 
         startRequest(anchor: anchor, config: config)

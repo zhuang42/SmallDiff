@@ -3,6 +3,9 @@ import Foundation
 public enum ProviderKind: String, Codable, CaseIterable, Sendable, Equatable {
     case ollama
     case openAICompatible
+    case appleOnDevice
+
+    public static let networkProviders: [ProviderKind] = [.ollama, .openAICompatible]
 
     public var displayName: String {
         switch self {
@@ -10,6 +13,76 @@ public enum ProviderKind: String, Codable, CaseIterable, Sendable, Equatable {
             return "Ollama"
         case .openAICompatible:
             return "OpenAI-Compatible API"
+        case .appleOnDevice:
+            return "Apple Intelligence (On-Device)"
+        }
+    }
+
+    public var requiresNetworkEndpoint: Bool {
+        self != .appleOnDevice
+    }
+}
+
+public struct DiscoveredModel: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let detail: String?
+
+    public init(id: String, detail: String? = nil) {
+        self.id = id
+        self.detail = detail
+    }
+
+    public var displayLabel: String {
+        if let detail, !detail.isEmpty {
+            return "\(id) (\(detail))"
+        }
+        return id
+    }
+}
+
+public enum ServicePreset: String, CaseIterable, Identifiable, Sendable {
+    case localOllama
+    case lanOllama
+    case openAI
+    case openRouter
+    case lmStudio
+    case appleOnDevice
+
+    public var id: String { rawValue }
+
+    public static let macPresets: [ServicePreset] = [
+        .localOllama, .appleOnDevice, .openAI, .openRouter, .lmStudio
+    ]
+
+    public static let iOSPresets: [ServicePreset] = [
+        .openAI, .lanOllama, .openRouter
+    ]
+
+    public var displayName: String {
+        switch self {
+        case .localOllama: return "Local Ollama (Mac)"
+        case .lanOllama: return "Mac Ollama (LAN)"
+        case .openAI: return "OpenAI"
+        case .openRouter: return "OpenRouter"
+        case .lmStudio: return "LM Studio (Local)"
+        case .appleOnDevice: return "Apple Intelligence (On-Device)"
+        }
+    }
+
+    public var config: ServiceConfig {
+        switch self {
+        case .localOllama:
+            return ServiceConfig(provider: .ollama, baseURLString: "http://127.0.0.1:11434", modelName: "gemma4:e4b")
+        case .lanOllama:
+            return ServiceConfig(provider: .ollama, baseURLString: "http://192.168.1.10:11434", modelName: "gemma4:e4b")
+        case .openAI:
+            return ServiceConfig(provider: .openAICompatible, baseURLString: "https://api.openai.com/v1", modelName: "gpt-6-luna")
+        case .openRouter:
+            return ServiceConfig(provider: .openAICompatible, baseURLString: "https://openrouter.ai/api/v1", modelName: "openai/gpt-6-luna")
+        case .lmStudio:
+            return ServiceConfig(provider: .openAICompatible, baseURLString: "http://127.0.0.1:1234/v1", modelName: "local-model")
+        case .appleOnDevice:
+            return ServiceConfig(provider: .appleOnDevice, baseURLString: "apple://on-device", modelName: "Apple System Language Model")
         }
     }
 }
@@ -42,11 +115,12 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
     public static let iOSDefault = ServiceConfig(
         provider: .openAICompatible,
         baseURLString: "https://api.openai.com/v1",
-        modelName: "gpt-4o-mini",
+        modelName: "gpt-6-luna",
         timeoutSeconds: 15
     )
 
     public var normalizedBaseURL: URL? {
+        guard provider.requiresNetworkEndpoint else { return nil }
         var trimmed = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") {
             trimmed.removeLast()
@@ -68,6 +142,9 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
     }
 
     public var displayDestination: String {
+        if provider == .appleOnDevice {
+            return "On-Device (Apple Intelligence)"
+        }
         if let origin = originKey {
             return origin
         }
@@ -75,6 +152,9 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
     }
 
     public func validatedURL() throws -> URL {
+        guard provider.requiresNetworkEndpoint else {
+            return URL(string: "http://127.0.0.1")!
+        }
         guard let url = normalizedBaseURL else {
             throw RefineError.invalidConfiguration("Enter a valid http:// or https:// server URL.")
         }
@@ -91,16 +171,19 @@ public struct ConnectionTestResult: Equatable, Sendable {
     public let modelName: String
     public let locality: EndpointLocality
     public let detail: String
+    public let latencyMilliseconds: Int?
 
     public init(
         endpointDescription: String,
         modelName: String,
         locality: EndpointLocality,
-        detail: String
+        detail: String,
+        latencyMilliseconds: Int? = nil
     ) {
         self.endpointDescription = endpointDescription
         self.modelName = modelName
         self.locality = locality
         self.detail = detail
+        self.latencyMilliseconds = latencyMilliseconds
     }
 }
