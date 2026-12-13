@@ -30,6 +30,7 @@ struct RefinePillView: View {
                         lineWidth: 0.85
                     )
             )
+            .compositingGroup()
             .shadow(color: .black.opacity(isHovering ? 0.24 : 0.16), radius: 7, x: 0, y: 2)
         }
         .buttonStyle(.plain)

@@ -152,11 +152,11 @@ struct PreviewPopoverView: View {
                             .buttonStyle(PopoverPrimaryButtonStyle())
                     }
 
-                case .refined(_, let revised, let segments):
+                case .refined(let original, let revised, let segments):
                     let editCount = segments.filter { $0.operation != .equal && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                    let newlineCount = original.filter { $0 == "\n" }.count + revised.filter { $0 == "\n" }.count
+                    let needsScroll = (original.count + revised.count > 440) || (newlineCount >= 6)
 
-                    // Auto-sizes cleanly to full content height up to 240pt without ScrollView clipping,
-                    // then smoothly switches to scrolling for multi-paragraph selections.
                     let diffBlock = EditorialDiffView(
                         outcome: outcome,
                         showDiff: showDiff,
@@ -166,12 +166,15 @@ struct PreviewPopoverView: View {
                     .textSelection(.enabled)
                     .padding(11)
 
-                    ViewThatFits(in: .vertical) {
-                        diffBlock
-                        ScrollView {
+                    Group {
+                        if needsScroll {
+                            ScrollView {
+                                diffBlock
+                            }
+                            .frame(height: 220)
+                        } else {
                             diffBlock
                         }
-                        .frame(height: 240)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(nsColor: .textBackgroundColor).opacity(0.86), in: RoundedRectangle(cornerRadius: 8))
