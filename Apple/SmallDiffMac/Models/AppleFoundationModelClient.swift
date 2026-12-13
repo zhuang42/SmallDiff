@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SmallDiffCore
 
@@ -24,6 +25,25 @@ private enum AppleFoundationModelEngine {
     Set looksGood=true and revisedText="" if the text already reads naturally.
     """
 
+    static func availabilityStatus() -> AppleOnDeviceAvailability {
+        let model = SystemLanguageModel.default
+        switch model.availability {
+        case .available:
+            return .ready
+        case .unavailable(let reason):
+            switch reason {
+            case .deviceNotEligible:
+                return .deviceNotEligible
+            case .appleIntelligenceNotEnabled:
+                return .appleIntelligenceNotEnabled
+            case .modelNotReady:
+                return .modelNotReady
+            @unknown default:
+                return .unavailable("Apple Intelligence on-device model is currently unavailable.")
+            }
+        }
+    }
+
     static func availabilityError(for model: SystemLanguageModel) -> RefineError? {
         switch model.availability {
         case .available:
@@ -40,6 +60,13 @@ private enum AppleFoundationModelEngine {
                 return .invalidConfiguration("Apple Intelligence on-device model is currently unavailable.")
             }
         }
+    }
+
+    static func prewarm() {
+        let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
+        guard case .available = model.availability else { return }
+        let session = LanguageModelSession(model: model, instructions: onDeviceInstructions)
+        session.prewarm()
     }
 
     static func testAvailability() throws -> ConnectionTestResult {
@@ -64,10 +91,12 @@ private enum AppleFoundationModelEngine {
             throw error
         }
         let session = LanguageModelSession(model: model, instructions: onDeviceInstructions)
+        let options = GenerationOptions(sampling: .greedy)
         do {
             let response = try await session.respond(
                 to: RefinePromptBuilder.userPrompt(for: selectedText),
-                generating: AppleOnDeviceRefinePayload.self
+                generating: AppleOnDeviceRefinePayload.self,
+                options: options
             )
             return try RefineResponseParser.buildOutcome(
                 looksGood: response.content.looksGood,
@@ -78,12 +107,78 @@ private enum AppleFoundationModelEngine {
             throw RefineError.cancelled
         } catch let error as RefineError {
             throw error
+        } catch let generationError as LanguageModelSession.GenerationError {
+            throw mapGenerationError(generationError)
         } catch {
             throw RefineError.invalidResponse("On-device model could not refine this text: \(error.localizedDescription)")
         }
     }
+
+    private static func mapGenerationError(_ error: LanguageModelSession.GenerationError) -> RefineError {
+        switch error {
+        case .exceededContextWindowSize:
+            return .invalidResponse("Selected text is too long for Apple's on-device model. Select a shorter paragraph or switch to Local Ollama.")
+        case .guardrailViolation, .refusal:
+            return .invalidResponse("Apple's on-device safety filter declined this passage. You can switch to Local Ollama in Settings.")
+        case .assetsUnavailable:
+            return .invalidConfiguration("Apple's on-device model assets are not ready yet. Check Apple Intelligence in System Settings.")
+        case .unsupportedLanguageOrLocale:
+            return .invalidResponse("Apple's on-device model does not support the current locale. Select English text or switch to Local Ollama.")
+        case .rateLimited, .concurrentRequests:
+            return .networkUnavailable("Apple's on-device model is busy. Please retry in a moment.")
+        case .decodingFailure, .unsupportedGuide:
+            return .invalidResponse("Apple's on-device model returned an unreadable response. Please retry.")
+        @unknown default:
+            return .invalidResponse("On-device model error: \(error.localizedDescription)")
+        }
+    }
 }
 #endif
+
+enum AppleOnDeviceAvailability: Equatable {
+    case ready
+    case requiresMacOS26
+    case deviceNotEligible
+    case appleIntelligenceNotEnabled
+    case modelNotReady
+    case unavailable(String)
+
+    var isReady: Bool {
+        self == .ready
+    }
+
+    var badgeText: String {
+        switch self {
+        case .ready: return "Ready On-Device"
+        case .requiresMacOS26: return "Requires macOS 26+"
+        case .deviceNotEligible: return "Apple Silicon Required"
+        case .appleIntelligenceNotEnabled: return "Turn On in Settings"
+        case .modelNotReady: return "Downloading Model…"
+        case .unavailable: return "Unavailable"
+        }
+    }
+
+    var detailMessage: String {
+        switch self {
+        case .ready:
+            return "Runs 100% locally via Apple FoundationModels. Zero network traffic, no API key, instant startup."
+        case .requiresMacOS26:
+            return "Apple's built-in FoundationModels API requires macOS 26 or later. Use Local Ollama for on-device inference on macOS 14–15."
+        case .deviceNotEligible:
+            return "Apple Intelligence requires an Apple Silicon Mac (M1 or later)."
+        case .appleIntelligenceNotEnabled:
+            return "Enable Apple Intelligence in System Settings → Apple Intelligence & Siri to use Apple's on-device model."
+        case .modelNotReady:
+            return "macOS is still downloading Apple's on-device language model assets. You can use Local Ollama in the meantime."
+        case .unavailable(let message):
+            return message
+        }
+    }
+
+    var canOpenAppleIntelligenceSettings: Bool {
+        self == .appleIntelligenceNotEnabled || self == .modelNotReady
+    }
+}
 
 /// macOS client routing `.appleOnDevice` to Apple's macOS 26+ `FoundationModels` framework
 /// while routing `.ollama` and `.openAICompatible` to `LLMClient`.
@@ -101,6 +196,48 @@ final class MacHybridRefineClient: RefineServiceClient, Sendable {
         }
         #endif
         return false
+    }
+
+    static var appleOnDeviceAvailability: AppleOnDeviceAvailability {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            return AppleFoundationModelEngine.availabilityStatus()
+        }
+        #endif
+        return .requiresMacOS26
+    }
+
+    static var isAppleOnDeviceAvailableNow: Bool {
+        appleOnDeviceAvailability.isReady
+    }
+
+    /// Resolves the best zero-config on-device default for a fresh Mac installation:
+    /// prefers Apple Intelligence when ready on macOS 26+, otherwise defaults to Local Ollama (`gemma4:e4b`).
+    static func preferredOnDeviceDefaultConfig() -> ServiceConfig {
+        isAppleOnDeviceAvailableNow ? .appleOnDeviceDefault : .macOSDefault
+    }
+
+    static func prewarmIfAvailable() {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            Task.detached(priority: .utility) {
+                AppleFoundationModelEngine.prewarm()
+            }
+        }
+        #endif
+    }
+
+    @MainActor
+    static func openAppleIntelligenceSettings() {
+        let candidates = [
+            "x-apple.systempreferences:com.apple.Siri-Settings.extension",
+            "x-apple.systempreferences:com.apple.preference.siri"
+        ]
+        for raw in candidates {
+            if let url = URL(string: raw), NSWorkspace.shared.open(url) {
+                return
+            }
+        }
     }
 
     func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {

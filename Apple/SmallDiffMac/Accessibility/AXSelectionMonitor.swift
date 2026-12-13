@@ -42,7 +42,15 @@ final class AXSelectionMonitor {
         "org.chromium.Chromium",
         "com.brave.Browser",
         "com.microsoft.edgemac",
-        "company.thebrowser.Browser"
+        "company.thebrowser.Browser",
+        "com.vivaldi.Vivaldi",
+        "com.operasoftware.Opera",
+        "com.tinyspeck.slackmacgap",
+        "com.hnc.Discord",
+        "com.microsoft.VSCode",
+        "com.todesktop.230313mzl4w4u92",
+        "notion.id",
+        "md.obsidian"
     ]
 
     private static let editableRoles: Set<String> = [
@@ -268,8 +276,9 @@ final class AXSelectionMonitor {
         let role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
         let canSetSelectedText = isAttributeSettable(element, attribute: kAXSelectedTextAttribute as CFString)
         let canSetValue = isAttributeSettable(element, attribute: kAXValueAttribute as CFString)
+        let isMarkedEditable = copyBoolAttribute(element, attribute: "AXEditable" as CFString) == true
         let isEditableRole = editableRoles.contains(role)
-        guard (isEditableRole && (canSetSelectedText || canSetValue)) || canSetSelectedText else {
+        guard (isEditableRole && (canSetSelectedText || canSetValue)) || canSetSelectedText || isMarkedEditable else {
             return nil
         }
 
@@ -310,6 +319,14 @@ final class AXSelectionMonitor {
             return nil
         }
         return value as? String
+    }
+
+    private static func copyBoolAttribute(_ element: AXUIElement, attribute: CFString) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else {
+            return nil
+        }
+        return value as? Bool
     }
 
     private static func isAttributeSettable(_ element: AXUIElement, attribute: CFString) -> Bool {

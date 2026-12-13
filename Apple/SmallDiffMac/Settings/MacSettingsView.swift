@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 import SmallDiffCore
 
 struct MacSettingsView: View {
     let configManager: ServiceConfigManager
+    var onActiveConfigUpdated: (() -> Void)? = nil
 
     @State private var provider: ProviderKind
     @State private var baseURLString: String
@@ -13,12 +15,7 @@ struct MacSettingsView: View {
     @State private var isTesting = false
     @State private var statusMessage: String?
     @State private var isError = false
-
-    private var availableProviders: [ProviderKind] {
-        MacHybridRefineClient.isAppleOnDeviceSupportedOnCurrentOS
-            ? ProviderKind.allCases
-            : ProviderKind.networkProviders
-    }
+    @State private var appleAvailability: AppleOnDeviceAvailability = MacHybridRefineClient.appleOnDeviceAvailability
 
     private var availablePresets: [ServicePreset] {
         MacHybridRefineClient.isAppleOnDeviceSupportedOnCurrentOS
@@ -26,8 +23,9 @@ struct MacSettingsView: View {
             : ServicePreset.macPresets.filter { $0 != .appleOnDevice }
     }
 
-    init(configManager: ServiceConfigManager) {
+    init(configManager: ServiceConfigManager, onActiveConfigUpdated: (() -> Void)? = nil) {
         self.configManager = configManager
+        self.onActiveConfigUpdated = onActiveConfigUpdated
         let active = configManager.activeConfig
         _provider = State(initialValue: active.provider)
         _baseURLString = State(initialValue: active.baseURLString)
@@ -36,118 +34,315 @@ struct MacSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                HStack {
-                    Picker("Provider", selection: $provider) {
-                        ForEach(availableProviders, id: \.self) { kind in
-                            Text(kind.displayName).tag(kind)
-                        }
-                    }
-                    .onChange(of: provider) { _, newKind in
-                        discoveredModels = []
-                        applyDefaultIfPlaceholder(for: newKind)
-                    }
-
-                    Menu("Presets") {
-                        ForEach(availablePresets) { preset in
-                            Button(preset.displayName) {
-                                applyPreset(preset)
-                            }
-                        }
-                    }
-                    .fixedSize()
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                providerCardPicker
 
                 if provider == .appleOnDevice {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Runs 100% on-device via Apple FoundationModels (macOS 26+).", systemImage: "cpu")
-                            .font(.callout)
-                        Text("Zero network traffic, no API key, no model download required.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
+                    appleOnDeviceSection
                 } else {
-                    TextField("Server URL", text: $baseURLString, prompt: Text("http://127.0.0.1:11434"))
-                        .textFieldStyle(.roundedBorder)
+                    networkEndpointSection
+                }
 
-                    HStack(spacing: 8) {
-                        TextField("Model Name", text: $modelName, prompt: Text("gemma4:e4b"))
-                            .textFieldStyle(.roundedBorder)
+                activeServiceSummary
 
-                        Button(action: fetchModels) {
-                            if isLoadingModels {
+                if let statusMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(isError ? Color.red : Color.green)
+                            .padding(.top, 1)
+                        Text(statusMessage)
+                            .font(.callout)
+                            .foregroundStyle(isError ? Color.red : Color.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        (isError ? Color.red : Color.green).opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 8)
+                    )
+                }
+
+                HStack {
+                    Button("Reset External Consents") {
+                        configManager.resetConsents()
+                        isError = false
+                        statusMessage = "Cleared saved external service approvals."
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    Button(action: testAndSave) {
+                        if isTesting {
+                            HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
-                            } else {
-                                Label("Fetch Models", systemImage: "arrow.clockwise")
+                                Text("Testing…")
                             }
-                        }
-                        .disabled(isLoadingModels)
-                    }
-
-                    if !discoveredModels.isEmpty {
-                        Picker("Available Models", selection: $modelName) {
-                            ForEach(discoveredModels) { model in
-                                Text(model.displayLabel).tag(model.id)
-                            }
+                        } else {
+                            Text(provider == .appleOnDevice ? "Verify & Use On-Device" : "Test & Save")
                         }
                     }
-
-                    SecureField("API Key (Optional, stored in Keychain)", text: $apiKey)
-                        .textFieldStyle(.roundedBorder)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isTesting)
                 }
-            } header: {
-                Text("Model Provider")
-            }
 
-            Section("Active Service") {
-                LabeledContent("Endpoint", value: configManager.activeConfig.displayDestination)
-                LabeledContent("Model", value: configManager.activeConfig.modelName)
+                Text("Connection test must succeed before switching services. API keys are stored in macOS Keychain. SmallDiff never saves your original or refined text.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-
-            if let statusMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(isError ? Color.red : Color.green)
-                    Text(statusMessage)
-                        .font(.callout)
-                        .foregroundStyle(isError ? Color.red : Color.primary)
-                }
-            }
-
-            HStack {
-                Button("Reset External Consents") {
-                    configManager.resetConsents()
-                    isError = false
-                    statusMessage = "Cleared saved external service approvals."
-                }
-                Spacer()
-                Button(action: testAndSave) {
-                    if isTesting {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text("Test & Save")
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isTesting)
-            }
-
-            Text("Connection test must succeed before switching services. SmallDiff never saves your original or refined text.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .padding(20)
         }
-        .formStyle(.grouped)
-        .frame(width: 520, height: 450)
-        .padding()
         .task {
-            // Auto-discover installed local Ollama models on open so users can pick without typing.
+            appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
             if provider == .ollama,
                let url = ServiceConfig(provider: provider, baseURLString: baseURLString, modelName: modelName).normalizedBaseURL,
                EndpointTrust.classify(url: url) == .loopback {
                 fetchModels(silentOnFailure: true)
             }
+        }
+    }
+
+    private var providerCardPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Choose Engine")
+                    .font(.headline)
+                Spacer()
+                Menu("Presets") {
+                    ForEach(availablePresets) { preset in
+                        Button(preset.displayName) {
+                            applyPreset(preset)
+                        }
+                    }
+                }
+                .fixedSize()
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 10) {
+                providerCard(
+                    kind: .appleOnDevice,
+                    title: "Apple Intelligence",
+                    subtitle: appleAvailability.isReady ? "On-Device • Ready" : appleAvailability.badgeText,
+                    icon: "cpu",
+                    badgeColor: appleAvailability.isReady ? .green : .secondary
+                )
+
+                providerCard(
+                    kind: .ollama,
+                    title: "Local Ollama",
+                    subtitle: "On-Device • M2",
+                    icon: "desktopcomputer",
+                    badgeColor: .blue
+                )
+
+                providerCard(
+                    kind: .openAICompatible,
+                    title: "OpenAI API",
+                    subtitle: "Custom / Cloud",
+                    icon: "network",
+                    badgeColor: .purple
+                )
+            }
+        }
+    }
+
+    private func providerCard(
+        kind: ProviderKind,
+        title: String,
+        subtitle: String,
+        icon: String,
+        badgeColor: Color
+    ) -> some View {
+        let isSelected = provider == kind
+        return Button {
+            selectProvider(kind)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : badgeColor)
+                    Spacer()
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isSelected
+                    ? Color.accentColor.opacity(0.11)
+                    : Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor : Color.primary.opacity(0.10),
+                        lineWidth: isSelected ? 1.5 : 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var appleOnDeviceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Apple Intelligence (FoundationModels)", systemImage: "cpu")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(appleAvailability.badgeText)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (appleAvailability.isReady ? Color.green : Color.orange).opacity(0.16),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(appleAvailability.isReady ? Color.green : Color.orange)
+            }
+
+            Text(appleAvailability.detailMessage)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                if appleAvailability.canOpenAppleIntelligenceSettings {
+                    Button("Open Apple Intelligence Settings") {
+                        MacHybridRefineClient.openAppleIntelligenceSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Button("Re-check Availability") {
+                    appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                if !appleAvailability.isReady {
+                    Button("Use Local Ollama Instead") {
+                        selectProvider(.ollama)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var networkEndpointSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Server URL")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("http://127.0.0.1:11434", text: $baseURLString)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Model Name")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    TextField("gemma4:e4b", text: $modelName)
+                        .textFieldStyle(.roundedBorder)
+
+                    Button(action: fetchModels) {
+                        if isLoadingModels {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Fetch Models", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(isLoadingModels)
+                }
+            }
+
+            if !discoveredModels.isEmpty {
+                Picker("Installed / Available Models", selection: $modelName) {
+                    ForEach(discoveredModels) { model in
+                        Text(model.displayLabel).tag(model.id)
+                    }
+                }
+            } else if provider == .ollama {
+                Text("Recommended for Mac M2: `ollama pull gemma4:e4b` (fast) or `ollama pull qwen3.5:9b` (16 GB+).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("API Key (Optional, stored in Keychain)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                SecureField("Leave empty for local Ollama", text: $apiKey)
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var activeServiceSummary: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Currently Active")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("\(configManager.activeConfig.provider.displayName)  •  \(configManager.activeConfig.modelName)")
+                    .font(.callout.weight(.medium))
+            }
+            Spacer()
+            Text(configManager.activeConfig.displayDestination)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func selectProvider(_ newKind: ProviderKind) {
+        provider = newKind
+        discoveredModels = []
+        statusMessage = nil
+        applyDefaultIfPlaceholder(for: newKind)
+        if newKind == .appleOnDevice {
+            appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
+        } else if newKind == .ollama {
+            fetchModels(silentOnFailure: true)
         }
     }
 
@@ -160,6 +355,8 @@ struct MacSettingsView: View {
         statusMessage = nil
         if cfg.provider == .ollama {
             fetchModels(silentOnFailure: true)
+        } else if cfg.provider == .appleOnDevice {
+            appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
         }
     }
 
@@ -176,8 +373,8 @@ struct MacSettingsView: View {
                 modelName = ServiceConfig.iOSDefault.modelName
             }
         case .appleOnDevice:
-            baseURLString = "apple://on-device"
-            modelName = "Apple System Language Model"
+            baseURLString = ServiceConfig.appleOnDeviceDefault.baseURLString
+            modelName = ServiceConfig.appleOnDeviceDefault.modelName
         }
     }
 
@@ -236,7 +433,8 @@ struct MacSettingsView: View {
                 switch result {
                 case .success(let info):
                     isError = false
-                    statusMessage = "\(info.detail) Service switched."
+                    statusMessage = "\(info.detail) Service active."
+                    onActiveConfigUpdated?()
                 case .failure(let error):
                     isError = true
                     statusMessage = "\(error.userMessage) Active service unchanged."

@@ -11,6 +11,7 @@ public final class ServiceConfigManager: @unchecked Sendable {
 
     private var cachedConfig: ServiceConfig
     private var cachedConsentedOrigins: Set<String>
+    public var onConfigChanged: ((ServiceConfig) -> Void)?
 
     public init(
         storage: ConfigStorage,
@@ -24,6 +25,10 @@ public final class ServiceConfigManager: @unchecked Sendable {
         self.client = client
         self.cachedConfig = Self.loadConfig(from: storage) ?? defaultConfig
         self.cachedConsentedOrigins = Self.loadConsentedOrigins(from: storage)
+    }
+
+    public var hasSavedConfiguration: Bool {
+        storage.data(forKey: SmallDiffStorageKeys.activeServiceConfig) != nil
     }
 
     public var activeConfig: ServiceConfig {
@@ -131,7 +136,9 @@ public final class ServiceConfigManager: @unchecked Sendable {
 
         lock.lock()
         cachedConfig = config
+        let callback = onConfigChanged
         lock.unlock()
+        callback?(config)
     }
 
     private static func loadConfig(from storage: ConfigStorage) -> ServiceConfig? {

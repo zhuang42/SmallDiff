@@ -89,11 +89,18 @@ jobs:
 
           APP_PATH="build/macOS/Build/Products/Release/SmallDiff.app"
           test -d "$APP_PATH"
+          test -f "$APP_PATH/Contents/Resources/AppIcon.icns"
+          test -f "$APP_PATH/Contents/Resources/Assets.car"
 
-          # Ad-hoc sign with entitlements so Apple Silicon Macs can launch the beta directly.
-          codesign --force --deep --sign - \
-            --entitlements Apple/SmallDiffMac/SmallDiffMac.entitlements \
-            "$APP_PATH"
+          # Ad-hoc sign cleanly so Apple Silicon Macs can launch the beta directly without sandbox entitlement conflicts.
+          codesign --force --deep --sign - "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+          # Real packaged-app smoke test: launch the signed binary and verify NSStatusItem + AppIcon initialize cleanly.
+          SMOKE_OUT="$("$APP_PATH/Contents/MacOS/SmallDiff" --smoke-test)"
+          echo "$SMOKE_OUT"
+          echo "$SMOKE_OUT" | grep -q "statusItemReady=true"
+          echo "$SMOKE_OUT" | grep -q "hasAppIcon=true"
 
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" dist/SmallDiff-macOS-beta.zip

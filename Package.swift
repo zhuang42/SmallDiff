@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "SmallDiffCore",
     platforms: [
-        .macOS(.v15),
+        .macOS(.v14),
         .iOS(.v18)
     ],
     products: [

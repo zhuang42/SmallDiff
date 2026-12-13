@@ -51,7 +51,7 @@ public enum ServicePreset: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public static let macPresets: [ServicePreset] = [
-        .localOllama, .appleOnDevice, .openAI, .openRouter, .lmStudio
+        .appleOnDevice, .localOllama, .openAI, .openRouter, .lmStudio
     ]
 
     public static let iOSPresets: [ServicePreset] = [
@@ -82,7 +82,7 @@ public enum ServicePreset: String, CaseIterable, Identifiable, Sendable {
         case .lmStudio:
             return ServiceConfig(provider: .openAICompatible, baseURLString: "http://127.0.0.1:1234/v1", modelName: "local-model")
         case .appleOnDevice:
-            return ServiceConfig(provider: .appleOnDevice, baseURLString: "apple://on-device", modelName: "Apple System Language Model")
+            return .appleOnDeviceDefault
         }
     }
 }
@@ -105,10 +105,17 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
     }
 
+    public static let appleOnDeviceDefault = ServiceConfig(
+        provider: .appleOnDevice,
+        baseURLString: "apple://on-device",
+        modelName: "Apple System Language Model",
+        timeoutSeconds: 15
+    )
+
     public static let macOSDefault = ServiceConfig(
         provider: .ollama,
         baseURLString: "http://127.0.0.1:11434",
-        modelName: "llama3.2",
+        modelName: "gemma4:e4b",
         timeoutSeconds: 15
     )
 

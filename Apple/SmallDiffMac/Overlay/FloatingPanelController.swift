@@ -115,8 +115,10 @@ final class FloatingPanelController {
     private let session: RefineSessionController
     private let monitor: AXSelectionMonitor
     private let replacer: MacTextReplacer
+    private let activeModelLabelProvider: () -> String
 
     private var pillPanel: NonActivatingPanel?
+    private var pillHostingView: NSHostingView<RefinePillView>?
     private var previewPanel: NonActivatingPanel?
     private var previewHostingView: NSHostingView<PreviewPopoverView>?
     private var keyInterceptor: PreviewKeyInterceptor?
@@ -127,11 +129,13 @@ final class FloatingPanelController {
     init(
         session: RefineSessionController,
         monitor: AXSelectionMonitor,
-        replacer: MacTextReplacer = MacTextReplacer()
+        replacer: MacTextReplacer = MacTextReplacer(),
+        activeModelLabelProvider: @escaping () -> String = { "" }
     ) {
         self.session = session
         self.monitor = monitor
         self.replacer = replacer
+        self.activeModelLabelProvider = activeModelLabelProvider
 
         self.session.onStateChange = { [weak self] newState in
             self?.handleSessionStateChange(newState)
@@ -155,6 +159,16 @@ final class FloatingPanelController {
         hidePill()
         hidePreview()
         capturedSnapshot = nil
+    }
+
+    /// Invoked by global shortcut (`Option + Shift + R`) or menu bar "Refine Selection Now".
+    func triggerRefineFromHotkey() {
+        guard !session.state.isLoading else { return }
+        guard let snapshot = monitor.captureCurrentSnapshotSync() ?? latestSnapshot else {
+            return
+        }
+        latestSnapshot = snapshot
+        triggerRefine()
     }
 
     // MARK: - Selection Handling
@@ -220,9 +234,11 @@ final class FloatingPanelController {
 
     private func handleEnterKey() {
         switch session.state {
-        case .preview:
+        case .preview(_, let outcome, _, _):
             if session.state.canReplace {
                 performReplace()
+            } else if case .looksGood = outcome {
+                cancelSession()
             }
         case .awaitingExternalConsent:
             approveExternalConsent()
@@ -264,22 +280,27 @@ final class FloatingPanelController {
     }
 
     private func showPill(near selectionBounds: CGRect?) {
-        let pillSize = CGSize(width: 92, height: 36)
-        let origin = panelOrigin(near: selectionBounds, size: pillSize, preferAbove: true)
-
         if pillPanel == nil {
-            let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: pillSize))
             let view = RefinePillView { [weak self] in
                 self?.triggerRefine()
             }
             let hosting = NSHostingView(rootView: view)
-            hosting.frame = NSRect(origin: .zero, size: pillSize)
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            let origin = panelOrigin(near: selectionBounds, size: size, preferAbove: true)
+            let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: size))
+            hosting.frame = NSRect(origin: .zero, size: size)
             panel.contentView = hosting
+            pillHostingView = hosting
             pillPanel = panel
         }
 
-        pillPanel?.setFrame(NSRect(origin: origin, size: pillSize), display: true)
-        pillPanel?.orderFrontRegardless()
+        guard let hosting = pillHostingView, let panel = pillPanel else { return }
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        let origin = panelOrigin(near: selectionBounds, size: size, preferAbove: true)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.orderFrontRegardless()
     }
 
     private func hidePill() {
@@ -289,6 +310,7 @@ final class FloatingPanelController {
     private func showOrUpdatePreview(state: RefineSessionState, near selectionBounds: CGRect?) {
         let rootView = PreviewPopoverView(
             state: state,
+            modelLabel: activeModelLabelProvider(),
             onToggleDiff: { [weak self] in self?.session.toggleDiff() },
             onReplace: { [weak self] in self?.performReplace() },
             onCancel: { [weak self] in self?.cancelSession() },
@@ -298,12 +320,14 @@ final class FloatingPanelController {
 
         if let hosting = previewHostingView, let panel = previewPanel {
             hosting.rootView = rootView
+            hosting.layoutSubtreeIfNeeded()
             let fittingSize = hosting.fittingSize
             let origin = panelOrigin(near: selectionBounds, size: fittingSize, preferAbove: false)
             panel.setFrame(NSRect(origin: origin, size: fittingSize), display: true)
             panel.orderFrontRegardless()
         } else {
             let hosting = NSHostingView(rootView: rootView)
+            hosting.layoutSubtreeIfNeeded()
             let fittingSize = hosting.fittingSize
             let origin = panelOrigin(near: selectionBounds, size: fittingSize, preferAbove: false)
             let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: fittingSize))
@@ -340,7 +364,7 @@ final class FloatingPanelController {
         let targetScreen = NSScreen.screens.first { $0.frame.contains(anchorRect.origin) } ?? NSScreen.main
         let visible = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
 
-        let gap: CGFloat = 8
+        let gap: CGFloat = 6
         var x = anchorRect.minX
         var y: CGFloat
         if preferAbove {

@@ -7,6 +7,25 @@ struct KeyboardSetupGuideView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    HStack(spacing: 14) {
+                        Image("BrandIcon")
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 56, height: 56)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("SmallDiff Keyboard")
+                                .font(.headline)
+                            Text("Minimal inline English refinement inside Notes, Messages, and any app that supports custom keyboards.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
                 Section("Enable SmallDiff Keyboard") {
                     stepRow(
                         number: 1,
@@ -51,7 +70,7 @@ struct KeyboardSetupGuideView: View {
                 }
                 .font(.footnote)
             }
-            .navigationTitle("SmallDiff Setup")
+            .navigationTitle("SmallDiff")
         }
     }
 

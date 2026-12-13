@@ -120,6 +120,17 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertEqual(textView.string, "I’ll probally miss standup today.")
     }
 
+    func testMenuBarTemplateIconAndStatusItemRegistration() {
+        for state in [SmallDiffMenuBarIcon.VisualState.ready, .needsPermission, .paused] {
+            let icon = SmallDiffMenuBarIcon.makeImage(state: state)
+            XCTAssertTrue(icon.isTemplate)
+            XCTAssertEqual(icon.size, NSSize(width: 18, height: 18))
+        }
+
+        let controller = StatusBarController(coordinator: SmallDiffMacCoordinator.shared)
+        XCTAssertTrue(controller.isStatusItemReady)
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

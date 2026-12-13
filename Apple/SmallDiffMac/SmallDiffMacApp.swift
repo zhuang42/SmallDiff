@@ -3,6 +3,20 @@ import Observation
 import SwiftUI
 import SmallDiffCore
 
+private final class MainWindowDelegate: NSObject, NSWindowDelegate {
+    let onClose: @MainActor () -> Void
+
+    init(onClose: @escaping @MainActor () -> Void) {
+        self.onClose = onClose
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        Task { @MainActor in
+            onClose()
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class SmallDiffMacCoordinator {
@@ -12,11 +26,13 @@ final class SmallDiffMacCoordinator {
     let sessionController: RefineSessionController
     let selectionMonitor: AXSelectionMonitor
     let panelController: FloatingPanelController
+    private let refineClient: MacHybridRefineClient
 
     var trustStatus: AccessibilityTrustStatus = .untrusted
     var isAccessibilityTrusted: Bool {
         trustStatus.isUsable
     }
+
     var isEnabled: Bool = true {
         didSet {
             if isEnabled && isAccessibilityTrusted {
@@ -24,80 +40,207 @@ final class SmallDiffMacCoordinator {
             } else {
                 panelController.stop()
             }
+            onStatusChanged?()
         }
     }
 
+    var activeConfig: ServiceConfig
+    var launchAtLogin: Bool = LoginItemManager.isEnabled
+    var selectedMainTab: SmallDiffMainTab = .overview
+
+    var onStatusChanged: (() -> Void)?
+
     private var trustPollTimer: Timer?
-    private var onboardingWindow: NSWindow?
+    private var mainWindow: NSWindow?
+    private var mainWindowDelegate: MainWindowDelegate?
+    private var hotkeyManager: GlobalHotkeyManager?
+
+    var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1"
+    }
+
+    var menuStatusHeadline: String {
+        if !isAccessibilityTrusted {
+            return trustStatus == .staleAfterUpdate ? "Refresh Accessibility" : "Accessibility Needed"
+        }
+        return isEnabled ? "Ready" : "Paused"
+    }
+
+    var shortActiveModelLabel: String {
+        switch activeConfig.provider {
+        case .appleOnDevice:
+            return "Apple Intelligence (On-Device)"
+        case .ollama:
+            return "\(activeConfig.modelName) (Ollama)"
+        case .openAICompatible:
+            return activeConfig.modelName
+        }
+    }
+
+    var isActiveEndpointLocal: Bool {
+        if !activeConfig.provider.requiresNetworkEndpoint {
+            return true
+        }
+        guard let url = activeConfig.normalizedBaseURL else { return false }
+        return EndpointTrust.classify(url: url) == .loopback
+    }
 
     init() {
         let storage = UserDefaultsConfigStorage()
         let secrets = KeychainSecretStore()
         let client = MacHybridRefineClient()
+        let preferredDefault = MacHybridRefineClient.preferredOnDeviceDefaultConfig()
         let configManager = ServiceConfigManager(
             storage: storage,
             secretStore: secrets,
-            defaultConfig: .macOSDefault,
+            defaultConfig: preferredDefault,
             client: client
         )
         let session = RefineSessionController(client: client, configManager: configManager)
         let monitor = AXSelectionMonitor()
-        let panels = FloatingPanelController(session: session, monitor: monitor)
+        let panels = FloatingPanelController(
+            session: session,
+            monitor: monitor,
+            activeModelLabelProvider: {
+                let cfg = configManager.activeConfig
+                return cfg.provider == .appleOnDevice ? "On-Device" : cfg.modelName
+            }
+        )
 
+        self.refineClient = client
         self.configManager = configManager
         self.sessionController = session
         self.selectionMonitor = monitor
         self.panelController = panels
+        self.activeConfig = configManager.activeConfig
+
+        configManager.onConfigChanged = { [weak self] updated in
+            Task { @MainActor [weak self] in
+                self?.activeConfig = updated
+                self?.onStatusChanged?()
+                if updated.provider == .appleOnDevice {
+                    MacHybridRefineClient.prewarmIfAvailable()
+                }
+            }
+        }
 
         refreshAccessibilityTrust()
         startTrustPollingIfNeeded()
     }
 
-    func presentOnboardingIfNeededOnLaunch() {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-            return
-        }
+    func startInteractiveServices() {
         ProcessInfo.processInfo.disableAutomaticTermination("SmallDiff menu bar assistant")
-        guard !isAccessibilityTrusted else { return }
-        showOnboardingWindow()
+
+        if activeConfig.provider == .appleOnDevice {
+            MacHybridRefineClient.prewarmIfAvailable()
+        }
+
+        if hotkeyManager == nil {
+            let manager = GlobalHotkeyManager { [weak self] in
+                self?.triggerManualRefine()
+            }
+            manager.register()
+            hotkeyManager = manager
+        }
+
+        refreshAccessibilityTrust()
     }
 
-    func showOnboardingWindow() {
-        if let existing = onboardingWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+    func shutdown() {
+        trustPollTimer?.invalidate()
+        trustPollTimer = nil
+        hotkeyManager?.unregister()
+        hotkeyManager = nil
+        panelController.stop()
+    }
+
+    func handleActiveConfigUpdated() {
+        configManager.reloadFromStorage()
+        activeConfig = configManager.activeConfig
+        onStatusChanged?()
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        _ = LoginItemManager.setEnabled(enabled)
+        launchAtLogin = LoginItemManager.isEnabled
+        onStatusChanged?()
+    }
+
+    func triggerManualRefine() {
+        guard isAccessibilityTrusted && isEnabled else {
+            showMainWindow(tab: .overview)
             return
         }
-        let view = MacOnboardingView(
-            isAccessibilityTrusted: Binding(
-                get: { self.isAccessibilityTrusted },
-                set: { _ in self.refreshAccessibilityTrust() }
-            ),
-            onRefreshTrust: { [weak self] in
-                self?.refreshAccessibilityTrust()
-            },
-            onFinish: { [weak self] in
-                self?.onboardingWindow?.close()
-                self?.onboardingWindow = nil
-            }
-        )
+        panelController.triggerRefineFromHotkey()
+    }
+
+    func refineTextDirectly(_ text: String) async throws -> RefineOutcome {
+        configManager.reloadFromStorage()
+        let cfg = configManager.activeConfig
+        let key = configManager.readAPIKey()
+        return try await refineClient.refine(selectedText: text, config: cfg, apiKey: key)
+    }
+
+    func showMainWindow(tab: SmallDiffMainTab = .overview) {
+        selectedMainTab = tab
+        launchAtLogin = LoginItemManager.isEnabled
+        refreshAccessibilityTrust()
+
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+
+        if let existing = mainWindow {
+            bringWindowToFront(existing)
+            return
+        }
+
+        let rootView = SmallDiffMainView(coordinator: self)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 290),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
+            styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "Welcome to SmallDiff"
-        window.contentView = NSHostingView(rootView: view)
+        window.title = "SmallDiff"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.contentView = NSHostingView(rootView: rootView)
         window.center()
         window.isReleasedWhenClosed = false
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        onboardingWindow = window
+
+        let windowDelegate = MainWindowDelegate { [weak self] in
+            self?.handleMainWindowClosed()
+        }
+        window.delegate = windowDelegate
+        mainWindowDelegate = windowDelegate
+        mainWindow = window
+
+        bringWindowToFront(window)
+    }
+
+    func showAboutPanel() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "SmallDiff",
+            .applicationVersion: appVersion,
+            .credits: NSAttributedString(
+                string: "Minimal inline English refinement.\nPrivacy-first: never saves your text.",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .foregroundColor: NSColor.secondaryLabelColor
+                ]
+            )
+        ])
     }
 
     func refreshAccessibilityTrust() {
         let status = AccessibilityPermissions.currentStatus(prompt: false)
+        let changed = status != trustStatus
         trustStatus = status
         if status.isUsable && isEnabled {
             panelController.start()
@@ -105,13 +248,37 @@ final class SmallDiffMacCoordinator {
             trustPollTimer = nil
         } else {
             panelController.stop()
+            startTrustPollingIfNeeded()
+        }
+        if changed {
+            onStatusChanged?()
+        }
+    }
+
+    private func handleMainWindowClosed() {
+        // Keep SmallDiff running silently in the menu bar and remove the Dock icon once the window closes.
+        let hasVisibleMain = mainWindow?.isVisible == true
+        if !hasVisibleMain {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    // MARK: - Private
+
+    private func bringWindowToFront(_ window: NSWindow) {
+        window.makeKeyAndOrderFront(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate(ignoringOtherApps: true)
+        // Brief level bump ensures first-launch window reliably clears Terminal/Finder on macOS 15–26.
+        window.level = .floating
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            window.level = .normal
         }
     }
 
     private func startTrustPollingIfNeeded() {
-        guard !isAccessibilityTrusted else { return }
-        trustPollTimer?.invalidate()
-        trustPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        guard !isAccessibilityTrusted, trustPollTimer == nil else { return }
+        trustPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshAccessibilityTrust()
             }
@@ -121,71 +288,135 @@ final class SmallDiffMacCoordinator {
 
 @MainActor
 final class SmallDiffMacAppDelegate: NSObject, NSApplicationDelegate {
+    private var statusBarController: StatusBarController?
+
+    private static var isRunningUnitTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    private static var isSmokeTest: Bool {
+        ProcessInfo.processInfo.arguments.contains("--smoke-test")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        SmallDiffMacCoordinator.shared.presentOnboardingIfNeededOnLaunch()
+        let coordinator = SmallDiffMacCoordinator.shared
+        installMainMenu()
+
+        // Always install the AppKit NSStatusItem so menu bar presence is guaranteed across macOS 14–26.
+        let statusBar = StatusBarController(coordinator: coordinator)
+        self.statusBarController = statusBar
+        coordinator.onStatusChanged = { [weak statusBar] in
+            statusBar?.refreshAppearance()
+            statusBar?.rebuildMenu()
+        }
+
+        if Self.isSmokeTest {
+            let ready = statusBar.isStatusItemReady
+            let provider = coordinator.activeConfig.provider.rawValue
+            let model = coordinator.activeConfig.modelName
+            let hasIcon = NSApp.applicationIconImage != nil
+            print("SMOKE_TEST_RESULT statusItemReady=\(ready) hasAppIcon=\(hasIcon) provider=\(provider) model=\(model)")
+            fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                exit(ready ? 0 : 1)
+            }
+            return
+        }
+
+        guard !Self.isRunningUnitTests else {
+            return
+        }
+
+        coordinator.startInteractiveServices()
+
+        // Present the Control Center window on launch when Accessibility is not yet granted
+        // or on first run so the user immediately sees SmallDiff (even behind a MacBook notch).
+        let hasCompletedWelcomeKey = "smalldiff.mac.hasShownWelcome.v1"
+        let hasShownWelcome = UserDefaults.standard.bool(forKey: hasCompletedWelcomeKey)
+        if !coordinator.isAccessibilityTrusted || !hasShownWelcome {
+            UserDefaults.standard.set(true, forKey: hasCompletedWelcomeKey)
+            coordinator.showMainWindow(tab: .overview)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !Self.isRunningUnitTests else { return false }
+        SmallDiffMacCoordinator.shared.showMainWindow(tab: .overview)
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SmallDiffMacCoordinator.shared.shutdown()
+    }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu(title: "MainMenu")
+
+        // App menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "SmallDiff")
+        let aboutItem = NSMenuItem(title: "About SmallDiff", action: #selector(handleMainMenuAbout), keyEquivalent: "")
+        aboutItem.target = self
+        appMenu.addItem(aboutItem)
+        appMenu.addItem(.separator())
+        let prefsItem = NSMenuItem(title: "Settings…", action: #selector(handleMainMenuSettings), keyEquivalent: ",")
+        prefsItem.target = self
+        appMenu.addItem(prefsItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Hide SmallDiff", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Quit SmallDiff", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit menu (enables Cmd+C/V/X/A/Z in Settings & Playground TextEditors)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
+        editMenu.addItem(NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"))
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // Window menu (enables Cmd+W / Cmd+M)
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        windowMenu.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func handleMainMenuAbout() {
+        SmallDiffMacCoordinator.shared.showAboutPanel()
+    }
+
+    @objc private func handleMainMenuSettings() {
+        SmallDiffMacCoordinator.shared.showMainWindow(tab: .model)
     }
 }
 
 @main
-struct SmallDiffMacApp: App {
-    @NSApplicationDelegateAdaptor(SmallDiffMacAppDelegate.self) private var appDelegate
-    @State private var coordinator = SmallDiffMacCoordinator.shared
-    @Environment(\.openWindow) private var openWindow
+enum SmallDiffMacMain {
+    @MainActor private static var retainedDelegate: SmallDiffMacAppDelegate?
 
-    var body: some Scene {
-        MenuBarExtra {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("SmallDiff")
-                    .font(.headline)
-
-                Text(statusCaption)
-                    .font(.caption)
-                    .foregroundStyle(coordinator.isAccessibilityTrusted ? Color.secondary : Color.orange)
-
-                Divider()
-
-                Toggle("Enable Selection Refine", isOn: $coordinator.isEnabled)
-
-                if !coordinator.isAccessibilityTrusted {
-                    Button(coordinator.trustStatus == .staleAfterUpdate ? "Refresh Accessibility Permission…" : "Grant Accessibility Permission…") {
-                        coordinator.showOnboardingWindow()
-                    }
-                }
-
-                Button("Settings…") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "settings")
-                }
-                .keyboardShortcut(",", modifiers: .command)
-
-                Divider()
-
-                Button("Quit SmallDiff") {
-                    coordinator.panelController.stop()
-                    NSApp.terminate(nil)
-                }
-                .keyboardShortcut("q", modifiers: .command)
-            }
-            .padding(8)
-        } label: {
-            Image(systemName: coordinator.isAccessibilityTrusted ? "sparkles" : "exclamationmark.triangle")
-                .accessibilityLabel("SmallDiff")
-        }
-
-        Window("SmallDiff Settings", id: "settings") {
-            MacSettingsView(configManager: coordinator.configManager)
-        }
-        .windowResizability(.contentSize)
-    }
-
-    private var statusCaption: String {
-        switch coordinator.trustStatus {
-        case .trusted:
-            return "Ready • \(coordinator.configManager.activeConfig.modelName)"
-        case .untrusted:
-            return "Accessibility Permission Needed"
-        case .staleAfterUpdate:
-            return "Accessibility Expired — Toggle Off/On & Reopen"
-        }
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = SmallDiffMacAppDelegate()
+        retainedDelegate = delegate
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 }

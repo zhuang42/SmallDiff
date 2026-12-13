@@ -92,7 +92,7 @@ final class LLMClientTests: XCTestCase {
 
     func testOllamaConnectionTestVerifiesInstalledModel() async throws {
         let transport = MockHTTPTransport { request, _ in
-            let tagsBody = #"{"models":[{"name":"llama3.2:latest"},{"name":"qwen2.5:7b"}]}"#
+            let tagsBody = #"{"models":[{"name":"gemma4:e4b"},{"name":"qwen3.5:9b"}]}"#
             let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (Data(tagsBody.utf8), http)
         }
@@ -100,7 +100,7 @@ final class LLMClientTests: XCTestCase {
 
         let ok = try await client.testConnection(config: .macOSDefault, apiKey: nil)
         XCTAssertEqual(ok.locality, .loopback)
-        XCTAssertEqual(ok.modelName, "llama3.2")
+        XCTAssertEqual(ok.modelName, "gemma4:e4b")
 
         let missingModelConfig = ServiceConfig(provider: .ollama, baseURLString: "http://127.0.0.1:11434", modelName: "missing-model")
         do {

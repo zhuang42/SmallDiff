@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SmallDiffCore
 
 struct SmallDiffKeyboardRootView: View {
@@ -38,10 +39,8 @@ struct SmallDiffKeyboardRootView: View {
 
     private var topActionBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.tint)
+            HStack(spacing: 5) {
+                SmallDiffMarkView(size: 14)
                 Text("SmallDiff")
                     .font(.system(size: 13, weight: .semibold))
             }
@@ -72,10 +71,14 @@ struct SmallDiffKeyboardRootView: View {
                     .controlSize(.small)
             } else if !model.sessionState.isVisible {
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     model.tapRefine()
                 } label: {
-                    Label("Refine", systemImage: "wand.and.stars")
-                        .font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 5) {
+                        SmallDiffMarkView(size: 12, monochrome: true)
+                        Text("Refine")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)

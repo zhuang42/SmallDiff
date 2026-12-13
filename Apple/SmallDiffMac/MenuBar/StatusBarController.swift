@@ -1,0 +1,218 @@
+import AppKit
+import SmallDiffCore
+
+/// Owns the macOS menu bar `NSStatusItem` and native `NSMenu`.
+/// Using AppKit `NSStatusItem` directly avoids SwiftUI `MenuBarExtra` layout/lifecycle quirks
+/// on macOS 14–26 and guarantees a crisp vector template icon with explicit visibility control.
+@MainActor
+final class StatusBarController: NSObject, NSMenuDelegate {
+    private let coordinator: SmallDiffMacCoordinator
+    private let statusItem: NSStatusItem
+    private let menu: NSMenu
+
+    init(coordinator: SmallDiffMacCoordinator) {
+        self.coordinator = coordinator
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.menu = NSMenu(title: "SmallDiff")
+        super.init()
+
+        statusItem.autosaveName = "com.smalldiff.mac.statusitem"
+        statusItem.behavior = []
+        statusItem.isVisible = true
+        menu.delegate = self
+        statusItem.menu = menu
+
+        refreshAppearance()
+        rebuildMenu()
+    }
+
+    var isStatusItemReady: Bool {
+        statusItem.isVisible && statusItem.button?.image != nil
+    }
+
+    func refreshAppearance() {
+        guard let button = statusItem.button else { return }
+
+        let visualState: SmallDiffMenuBarIcon.VisualState
+        if !coordinator.isAccessibilityTrusted {
+            visualState = .needsPermission
+        } else if !coordinator.isEnabled {
+            visualState = .paused
+        } else {
+            visualState = .ready
+        }
+
+        let icon = SmallDiffMenuBarIcon.makeImage(state: visualState)
+        button.image = icon
+        button.imagePosition = .imageOnly
+        button.alphaValue = coordinator.isEnabled ? 1.0 : 0.45
+        button.toolTip = "SmallDiff — \(coordinator.menuStatusHeadline) (\(coordinator.shortActiveModelLabel))"
+        button.setAccessibilityLabel("SmallDiff")
+        statusItem.isVisible = true
+    }
+
+    // MARK: - NSMenuDelegate
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        coordinator.refreshAccessibilityTrust()
+        refreshAppearance()
+        rebuildMenu()
+    }
+
+    func rebuildMenu() {
+        menu.removeAllItems()
+
+        // 1. Live Status Header
+        let statusItemHeader = NSMenuItem(
+            title: "SmallDiff  •  \(coordinator.menuStatusHeadline)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        statusItemHeader.isEnabled = false
+        menu.addItem(statusItemHeader)
+
+        let modelSubtitle = NSMenuItem(
+            title: "Model: \(coordinator.shortActiveModelLabel)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        modelSubtitle.isEnabled = false
+        menu.addItem(modelSubtitle)
+
+        menu.addItem(.separator())
+
+        // 2. Primary Actions
+        let refineNowItem = NSMenuItem(
+            title: "Refine Selection Now",
+            action: #selector(handleRefineNow),
+            keyEquivalent: "r"
+        )
+        refineNowItem.keyEquivalentModifierMask = [.option, .shift]
+        refineNowItem.target = self
+        refineNowItem.isEnabled = coordinator.isAccessibilityTrusted && coordinator.isEnabled
+        menu.addItem(refineNowItem)
+
+        let toggleItem = NSMenuItem(
+            title: "Enable Selection Refine",
+            action: #selector(handleToggleEnabled),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        toggleItem.state = coordinator.isEnabled ? .on : .off
+        menu.addItem(toggleItem)
+
+        if !coordinator.isAccessibilityTrusted {
+            let permTitle = coordinator.trustStatus == .staleAfterUpdate
+                ? "Refresh Accessibility Permission…"
+                : "Grant Accessibility Permission…"
+            let permItem = NSMenuItem(
+                title: permTitle,
+                action: #selector(handleOpenSetup),
+                keyEquivalent: ""
+            )
+            permItem.target = self
+            menu.addItem(permItem)
+        }
+
+        menu.addItem(.separator())
+
+        // 3. Control Center Tabs
+        let openHomeItem = NSMenuItem(
+            title: "Open SmallDiff…",
+            action: #selector(handleOpenHome),
+            keyEquivalent: ""
+        )
+        openHomeItem.target = self
+        menu.addItem(openHomeItem)
+
+        let tryItItem = NSMenuItem(
+            title: "Try It Playground…",
+            action: #selector(handleOpenPlayground),
+            keyEquivalent: ""
+        )
+        tryItItem.target = self
+        menu.addItem(tryItItem)
+
+        let settingsItem = NSMenuItem(
+            title: "Model Settings…",
+            action: #selector(handleOpenSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.keyEquivalentModifierMask = [.command]
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
+
+        // 4. Launch at Login & App Info
+        let loginItem = NSMenuItem(
+            title: "Launch at Login",
+            action: #selector(handleToggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        loginItem.target = self
+        loginItem.state = LoginItemManager.isEnabled ? .on : .off
+        menu.addItem(loginItem)
+
+        let aboutItem = NSMenuItem(
+            title: "About SmallDiff",
+            action: #selector(handleAbout),
+            keyEquivalent: ""
+        )
+        aboutItem.target = self
+        menu.addItem(aboutItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(
+            title: "Quit SmallDiff",
+            action: #selector(handleQuit),
+            keyEquivalent: "q"
+        )
+        quitItem.keyEquivalentModifierMask = [.command]
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    // MARK: - Actions
+
+    @objc private func handleRefineNow() {
+        coordinator.triggerManualRefine()
+    }
+
+    @objc private func handleToggleEnabled() {
+        coordinator.isEnabled.toggle()
+        refreshAppearance()
+    }
+
+    @objc private func handleOpenSetup() {
+        coordinator.showMainWindow(tab: .overview)
+    }
+
+    @objc private func handleOpenHome() {
+        coordinator.showMainWindow(tab: .overview)
+    }
+
+    @objc private func handleOpenPlayground() {
+        coordinator.showMainWindow(tab: .playground)
+    }
+
+    @objc private func handleOpenSettings() {
+        coordinator.showMainWindow(tab: .model)
+    }
+
+    @objc private func handleToggleLaunchAtLogin() {
+        let next = !LoginItemManager.isEnabled
+        _ = LoginItemManager.setEnabled(next)
+        coordinator.launchAtLogin = LoginItemManager.isEnabled
+    }
+
+    @objc private func handleAbout() {
+        coordinator.showAboutPanel()
+    }
+
+    @objc private func handleQuit() {
+        coordinator.shutdown()
+        NSApp.terminate(nil)
+    }
+}
