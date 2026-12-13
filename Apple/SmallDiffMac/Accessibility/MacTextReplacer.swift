@@ -87,11 +87,13 @@ final class MacTextReplacer {
         guard currentSelected == expectedSelectedText else {
             throw MacReplaceError.selectionChanged
         }
+        textView.breakUndoCoalescing()
         guard textView.shouldChangeText(in: currentRange, replacementString: revisedText) else {
             throw MacReplaceError.writeFailed
         }
         storage.replaceCharacters(in: currentRange, with: revisedText)
         textView.didChangeText()
+        textView.breakUndoCoalescing()
         textView.setSelectedRange(NSRange(location: currentRange.location + (revisedText as NSString).length, length: 0))
     }
 

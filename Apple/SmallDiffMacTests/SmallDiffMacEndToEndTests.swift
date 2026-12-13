@@ -30,11 +30,19 @@ private struct StaticMockClient: RefineServiceClient {
 @MainActor
 final class SmallDiffMacEndToEndTests: XCTestCase {
     func testTextViewInPlaceReplacementPreservesSurroundingTextAndSupportsCmdZUndo() async throws {
-        // Real AppKit NSTextView with native NSUndoManager (same engine as TextEdit plain text).
+        // Real AppKit NSTextView hosted in an NSWindow so AppKit attaches a live NSUndoManager (same as TextEdit).
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         textView.allowsUndo = true
+        window.contentView = textView
         let initialFullText = "Prefix. I’ll probally miss standup today. Suffix."
         textView.string = initialFullText
+        textView.undoManager?.removeAllActions()
 
         let selectedSubstring = "I’ll probally miss standup today."
         let range = (initialFullText as NSString).range(of: selectedSubstring)
