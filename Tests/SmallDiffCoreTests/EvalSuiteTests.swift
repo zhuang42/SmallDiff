@@ -195,5 +195,96 @@ final class EvalSuiteTests: XCTestCase {
         } else {
             XCTFail("Expected preview after native switch, got \(controller.state)")
         }
+
+        // Switching style when selection disappeared (currentAnchor == nil) MUST mark the session stale.
+        XCTAssertTrue(controller.switchStyle(.minimal, currentAnchor: nil))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        if case .preview(_, _, _, let isStale) = controller.state {
+            XCTAssertTrue(isStale, "Expected nil currentAnchor during switchStyle to mark session stale")
+        } else {
+            XCTFail("Expected stale preview after nil-anchor switchStyle, got \(controller.state)")
+        }
+    }
+
+    func testEvalScorerNormalizesQuotesEnforcesNumericBoundariesAndGatesIncompleteRuns() {
+        // Curly apostrophe should satisfy plain ASCII apostrophe requirement
+        let quoteCase = EvalCase(
+            id: "quote_test",
+            category: .certaintyPreservation,
+            style: .minimal,
+            input: "I probally won't attend.",
+            expectedAction: .changed,
+            mustPreserveSubstrings: ["probably", "won't"],
+            mustNotContain: ["probally"]
+        )
+        let curlyRev = "I probably won’t attend."
+        let curlyOutcome: RefineOutcome = .refined(
+            original: quoteCase.input,
+            revised: curlyRev,
+            segments: WordDiffEngine.diff(original: quoteCase.input, revised: curlyRev)
+        )
+        XCTAssertTrue(EvalScorer.evaluate(evalCase: quoteCase, outcome: curlyOutcome, latencyMs: 100).passed)
+
+        // Numeric invariant "3" must NOT match "30"
+        let numCase = EvalCase(
+            id: "num_test",
+            category: .invariants,
+            style: .minimal,
+            input: "Set retry_count to 3.",
+            expectedAction: .changed,
+            mustPreserveSubstrings: ["retry_count", "3"]
+        )
+        let wrongNum = "Set retry_count to 30."
+        let numOutcome: RefineOutcome = .refined(
+            original: numCase.input,
+            revised: wrongNum,
+            segments: WordDiffEngine.diff(original: numCase.input, revised: wrongNum)
+        )
+        XCTAssertFalse(EvalScorer.evaluate(evalCase: numCase, outcome: numOutcome, latencyMs: 100).passed)
+
+        // Incomplete eval subset (1 passing case) must NOT pass Proactive Gate
+        let partialSummary = EvalScorer.summarize(
+            modelLabel: "partial",
+            provider: "test",
+            results: [EvalScorer.evaluate(evalCase: quoteCase, outcome: curlyOutcome, latencyMs: 100)]
+        )
+        XCTAssertFalse(partialSummary.proactiveReady)
+    }
+
+    @MainActor
+    func testSwitchStyleEnforcesExternalConsentWhenProviderSwitchedMidSession() async throws {
+        final class StubClient: RefineServiceClient, @unchecked Sendable {
+            func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
+                .looksGood
+            }
+            func refine(selectedText: String, style: RefineStyle, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
+                .looksGood
+            }
+            func testConnection(config: ServiceConfig, apiKey: String?) async throws -> ConnectionTestResult {
+                ConnectionTestResult(endpointDescription: config.displayDestination, modelName: config.modelName, locality: .external, detail: "OK")
+            }
+        }
+
+        let storage = InMemoryConfigStorage()
+        let secrets = InMemorySecretStore()
+        let client = StubClient()
+        let manager = ServiceConfigManager(storage: storage, secretStore: secrets, defaultConfig: .macOSDefault, client: client)
+        let controller = RefineSessionController(client: client, configManager: manager)
+        let anchor = SelectionAnchor(sourceID: "field-1", selectedText: "I might need another day.")
+
+        XCTAssertTrue(controller.requestRefine(anchor: anchor, isSecureField: false, style: .minimal))
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // Mid-session switch to an unconsented external API
+        _ = await manager.testAndApply(
+            draftConfig: ServiceConfig(provider: .openAICompatible, baseURLString: "https://api.openai.com/v1", modelName: "gpt-4.1-mini"),
+            draftAPIKey: "sk-test"
+        )
+        XCTAssertTrue(controller.switchStyle(.native, currentAnchor: anchor))
+        if case .awaitingExternalConsent(let destination, _, _) = controller.state {
+            XCTAssertTrue(destination.contains("api.openai.com"))
+        } else {
+            XCTFail("Expected awaitingExternalConsent when switching style onto unconsented external host, got \(controller.state)")
+        }
     }
 }

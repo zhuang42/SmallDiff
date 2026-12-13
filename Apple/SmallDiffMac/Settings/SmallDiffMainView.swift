@@ -104,13 +104,13 @@ struct SmallDiffMainView: View {
 
     private var statusTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 11) {
                 accessibilitySection
                 activeEngineRow
                 preferencesGroup
                 footerHint
             }
-            .padding(20)
+            .padding(16)
         }
     }
 
@@ -253,8 +253,8 @@ struct SmallDiffMainView: View {
                             .font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
+                            .background(Color.green.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.green)
                     }
                 }
                 Text(coordinator.activeConfig.displayDestination)
@@ -264,11 +264,19 @@ struct SmallDiffMainView: View {
 
             Spacer()
 
-            Button("Try It") {
-                coordinator.selectedMainTab = .playground
+            if coordinator.isAccessibilityTrusted {
+                Button("Try It") {
+                    coordinator.selectedMainTab = .playground
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Button("Try It") {
+                    coordinator.selectedMainTab = .playground
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
 
             Button("Model…") {
                 coordinator.selectedMainTab = .model
@@ -357,7 +365,7 @@ struct SmallDiffMainView: View {
                 }
                 Spacer(minLength: 10)
                 Text("⌥ ⇧ R")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))

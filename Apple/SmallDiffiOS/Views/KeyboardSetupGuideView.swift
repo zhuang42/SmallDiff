@@ -48,8 +48,12 @@ struct KeyboardSetupGuideView: View {
                             UIApplication.shared.open(url)
                         }
                     } label: {
-                        Label("Open iOS Settings", systemImage: "gear")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 6) {
+                            Image(systemName: "gear")
+                            Text("Open iOS Settings")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                 }

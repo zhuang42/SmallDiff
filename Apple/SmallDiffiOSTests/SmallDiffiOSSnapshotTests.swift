@@ -82,8 +82,9 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
                 nextKeyboardAction: nil
             )
             .background(Color(uiColor: .secondarySystemBackground)),
-            size: CGSize(width: 393, height: 248),
+            size: CGSize(width: 393, height: 256),
             style: .light,
+            ignoreSafeArea: true,
             fileName: "04_ios_keyboard_qwerty_light.png"
         )
 
@@ -131,6 +132,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             .background(Color(uiColor: .secondarySystemBackground)),
             size: CGSize(width: 393, height: 256),
             style: .dark,
+            ignoreSafeArea: true,
             fileName: "05_ios_keyboard_minimal_diff_dark.png"
         )
 
@@ -178,6 +180,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             .background(Color(uiColor: .secondarySystemBackground)),
             size: CGSize(width: 393, height: 256),
             style: .dark,
+            ignoreSafeArea: true,
             fileName: "06_ios_keyboard_native_rewrite_dark.png"
         )
     }
@@ -186,11 +189,15 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         _ view: V,
         size: CGSize,
         style: UIUserInterfaceStyle,
+        ignoreSafeArea: Bool = false,
         fileName: String
     ) throws {
         let wrapped = view.environment(\.colorScheme, style == .dark ? .dark : .light)
         let hosting = UIHostingController(rootView: wrapped)
         hosting.overrideUserInterfaceStyle = style
+        if ignoreSafeArea {
+            hosting.safeAreaRegions = []
+        }
 
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {

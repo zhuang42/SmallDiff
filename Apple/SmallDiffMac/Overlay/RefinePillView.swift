@@ -22,6 +22,7 @@ struct RefinePillView: View {
                             .fill(Color.accentColor.opacity(isHovering ? 0.14 : 0.0))
                     )
             )
+            .clipShape(Capsule())
             .overlay(
                 Capsule()
                     .strokeBorder(

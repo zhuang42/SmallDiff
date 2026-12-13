@@ -48,7 +48,12 @@ struct SmallDiffKeyboardRootView: View {
                     .font(.system(size: 13, weight: .semibold))
             }
 
-            if model.sessionState.isVisible {
+            if model.sessionState.isLoading {
+                Spacer(minLength: 4)
+                Button("Cancel", action: model.cancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            } else if model.sessionState.isVisible {
                 Spacer(minLength: 4)
                 styleSwitchControl
             } else {
@@ -79,22 +84,16 @@ struct SmallDiffKeyboardRootView: View {
                     HStack(spacing: 5) {
                         SmallDiffMarkView(size: 12, monochrome: true)
                         Text("Refine")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(!model.canTapRefine)
             }
-
-            if model.sessionState.isLoading {
-                Button("Cancel", action: model.cancel)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
         }
         .padding(.horizontal, 10)
-        .frame(height: 36)
+        .frame(height: 38)
     }
 
     private var styleSwitchControl: some View {
@@ -106,14 +105,15 @@ struct SmallDiffKeyboardRootView: View {
                     model.switchStyle(style)
                 } label: {
                     Text(style.displayName)
-                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .font(.caption.weight(selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Color.white : Color.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
                         .background(
                             selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear),
                             in: Capsule()
                         )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -182,7 +182,7 @@ struct SmallDiffKeyboardRootView: View {
                     .frame(maxWidth: .infinity)
 
                     HStack(spacing: 8) {
-                        if model.activeStyle == .minimal {
+                        if model.activeStyle == .minimal && !isSelectionStale {
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 model.switchStyle(.native)
@@ -209,7 +209,7 @@ struct SmallDiffKeyboardRootView: View {
                         )
                         .padding(9)
                     }
-                    .frame(maxHeight: 138)
+                    .frame(maxHeight: 136)
                     .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 8))
 
                     HStack(spacing: 8) {
@@ -251,6 +251,7 @@ struct SmallDiffKeyboardRootView: View {
                     }
                     .padding(8)
                 }
+                .frame(maxHeight: 120)
                 .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 8))
 
                 HStack {

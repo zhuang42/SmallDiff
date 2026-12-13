@@ -14,7 +14,8 @@ public struct ExtractedSentence: Equatable, Sendable {
 }
 
 /// Extracts the active sentence around a UTF-16 cursor caret offset for no-selection `Option+Shift+R` refinement.
-/// Avoids splitting inside decimals (`3.14`), version numbers (`v0.2`), URLs, or common abbreviations (`e.g.`).
+/// Avoids splitting inside decimals (`3.14`), version numbers (`v0.2`), URLs, or common abbreviations (`e.g.`),
+/// while preserving indented lines, closing quotes/parentheses, and multi-character end punctuation (`?!`, `!!!`).
 public enum SentenceExtractor {
     public static func extractSentence(in fullText: String, caretUTF16Offset: Int) -> ExtractedSentence? {
         let ns = fullText as NSString
@@ -23,62 +24,75 @@ public enum SentenceExtractor {
 
         let clampedCaret = max(0, min(caretUTF16Offset, total))
 
-        // If caret sits just after trailing spaces or sentence punctuation at the end of a sentence,
-        // step back into the sentence body so pressing Option+Shift+R right after typing "." grabs that sentence.
-        // Never step back across a newline (a blank line should stay empty rather than grabbing the previous paragraph).
-        var anchor = clampedCaret
-        if anchor == total && anchor > 0 {
-            anchor -= 1
+        // Determine the current line bounds so we never jump across newlines onto another paragraph.
+        var lineStart = clampedCaret
+        while lineStart > 0 && !isNewlineUTF16(ns.character(at: lineStart - 1)) {
+            lineStart -= 1
         }
-        if isNewlineUTF16(ns.character(at: anchor)) {
-            if anchor > 0 && clampedCaret == anchor {
-                // Caret sits right before a newline at the end of a non-empty line; step onto the last char of this line.
-                let prev = anchor - 1
-                if !isNewlineUTF16(ns.character(at: prev)) {
-                    anchor = prev
-                } else {
-                    return nil
-                }
-            } else {
-                return nil
+        var lineEnd = clampedCaret
+        while lineEnd < total && !isNewlineUTF16(ns.character(at: lineEnd)) {
+            lineEnd += 1
+        }
+        guard lineStart < lineEnd else { return nil }
+
+        // Resolve an anchor inside [lineStart, lineEnd - 1] on the current line.
+        var anchor = min(clampedCaret, lineEnd - 1)
+
+        // If the caret sits inside leading indentation spaces on a non-empty line, step forward to the first content char.
+        if isHorizontalWhitespaceUTF16(ns.character(at: anchor)) {
+            var back = anchor
+            while back > lineStart && isHorizontalWhitespaceUTF16(ns.character(at: back)) {
+                back -= 1
             }
-        }
-        while anchor > 0 && isHorizontalWhitespaceUTF16(ns.character(at: anchor)) {
-            anchor -= 1
-        }
-        if isNewlineUTF16(ns.character(at: anchor)) {
-            return nil
-        }
-        if anchor > 0 && isSentenceEndUTF16(ns.character(at: anchor)) && !isDecimalOrIdentifierDot(in: ns, at: anchor) {
-            let prev = anchor - 1
-            if !isNewlineUTF16(ns.character(at: prev)) {
-                anchor = prev
+            if !isHorizontalWhitespaceUTF16(ns.character(at: back)) {
+                anchor = back
+            } else {
+                var forward = anchor
+                while forward < lineEnd && isHorizontalWhitespaceUTF16(ns.character(at: forward)) {
+                    forward += 1
+                }
+                guard forward < lineEnd else { return nil }
+                anchor = forward
             }
         }
 
-        // Walk backward to sentence start.
+        // If caret sits on closing quotes/parens or end punctuation (e.g. `."` or `?!`), step back into the sentence body.
+        while anchor > lineStart && isClosingWrapperUTF16(ns.character(at: anchor)) {
+            anchor -= 1
+        }
+        while anchor > lineStart && isSentenceEndUTF16(ns.character(at: anchor)) && !isDecimalOrIdentifierDot(in: ns, at: anchor) {
+            anchor -= 1
+        }
+
+        // Walk backward to sentence start on this line.
         var start = anchor
-        while start > 0 {
+        while start > lineStart {
             let prevIndex = start - 1
             let ch = ns.character(at: prevIndex)
-            if isNewlineUTF16(ch) {
-                break
-            }
             if isSentenceEndUTF16(ch) && !isDecimalOrIdentifierDot(in: ns, at: prevIndex) {
                 break
+            }
+            if isClosingWrapperUTF16(ch) && prevIndex > lineStart {
+                let beforeWrapper = ns.character(at: prevIndex - 1)
+                if isSentenceEndUTF16(beforeWrapper) && !isDecimalOrIdentifierDot(in: ns, at: prevIndex - 1) {
+                    break
+                }
             }
             start = prevIndex
         }
 
-        // Walk forward to sentence end (inclusive of closing punctuation).
+        // Walk forward to sentence end (including consecutive `?!`/`!!!` and trailing closing quotes/parens).
         var end = anchor
-        while end < total {
+        while end < lineEnd {
             let ch = ns.character(at: end)
-            if isNewlineUTF16(ch) {
-                break
-            }
             if isSentenceEndUTF16(ch) && !isDecimalOrIdentifierDot(in: ns, at: end) {
                 end += 1
+                while end < lineEnd && isSentenceEndUTF16(ns.character(at: end)) && !isDecimalOrIdentifierDot(in: ns, at: end) {
+                    end += 1
+                }
+                while end < lineEnd && isClosingWrapperUTF16(ns.character(at: end)) {
+                    end += 1
+                }
                 break
             }
             end += 1
@@ -117,13 +131,24 @@ public enum SentenceExtractor {
         unit == 0x2E || unit == 0x3F || unit == 0x21 // . ? !
     }
 
-    /// Keeps dots inside `3.14`, `v0.1.2`, `api.example.com`, `Info.plist`, or `e.g.` intact.
+    private static func isClosingWrapperUTF16(_ unit: unichar) -> Bool {
+        // ", ', ), ], ”, ’
+        unit == 0x22 || unit == 0x27 || unit == 0x29 || unit == 0x5D || unit == 0x201D || unit == 0x2019
+    }
+
+    private static func isIdentifierCharUTF16(_ unit: unichar) -> Bool {
+        guard let scalar = UnicodeScalar(unit) else { return false }
+        return CharacterSet.alphanumerics.contains(scalar) || unit == 0x5F || unit == 0x2F // _ or /
+    }
+
+    /// Keeps dots inside `3.14`, `v0.1.2`, `api.example.com`, `Info.plist`, or `e.g.` intact,
+    /// without treating sentence-ending `."` or `.)` as interior dots.
     private static func isDecimalOrIdentifierDot(in ns: NSString, at index: Int) -> Bool {
         guard ns.character(at: index) == 0x2E else { return false } // '.'
         let total = ns.length
-        let hasNextNonSpace = (index + 1 < total) && !isWhitespaceUTF16(ns.character(at: index + 1))
-        let hasPrevNonSpace = (index > 0) && !isWhitespaceUTF16(ns.character(at: index - 1))
-        if hasPrevNonSpace && hasNextNonSpace {
+        let hasPrevIdent = (index > 0) && isIdentifierCharUTF16(ns.character(at: index - 1))
+        let hasNextIdent = (index + 1 < total) && isIdentifierCharUTF16(ns.character(at: index + 1))
+        if hasPrevIdent && hasNextIdent {
             return true
         }
         // Handle trailing dot in `e.g.` or `i.e.`

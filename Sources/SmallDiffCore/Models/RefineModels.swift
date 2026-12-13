@@ -63,7 +63,7 @@ public enum RefineOutcome: Equatable, Sendable {
         }
     }
 
-    /// Fraction of non-whitespace tokens changed relative to total word tokens in the diff.
+    /// Fraction of alphanumeric word tokens changed relative to total word tokens in the diff.
     public var wordChangeRatio: Double {
         guard case .refined(_, _, let segments) = self else { return 0 }
         var totalWords = 0
@@ -71,7 +71,9 @@ public enum RefineOutcome: Equatable, Sendable {
         for segment in segments {
             let words = segment.text
                 .split { $0.isWhitespace }
-                .filter { !$0.isEmpty }
+                .filter { token in
+                    token.contains { $0.isLetter || $0.isNumber }
+                }
             let count = words.count
             guard count > 0 else { continue }
             totalWords += count

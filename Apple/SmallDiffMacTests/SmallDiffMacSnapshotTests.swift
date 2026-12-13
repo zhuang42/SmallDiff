@@ -177,9 +177,23 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
 
         coordinator.trustStatus = .trusted
         coordinator.selectedMainTab = .playground
+        let wbOrig = "Please help me review this PR when you are convenient."
+        let wbRev = "Could you take a look at this PR when you get a chance?"
+        let wbOutcome: RefineOutcome = .refined(
+            original: wbOrig,
+            revised: wbRev,
+            segments: WordDiffEngine.diff(original: wbOrig, revised: wbRev)
+        )
         try renderMacSnapshot(
-            SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 520),
+            TryItPlaygroundView(
+                coordinator: coordinator,
+                initialDraft: wbOrig,
+                initialStyle: .native,
+                initialOutcome: wbOutcome,
+                initialLatencyMs: 310
+            )
+            .frame(width: 580, height: 464),
+            size: CGSize(width: 580, height: 464),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "11_mac_workbench_native_dark.png"

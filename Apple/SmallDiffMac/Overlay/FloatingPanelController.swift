@@ -56,11 +56,21 @@ private struct StatusToastHUDView: View {
     }
 }
 
-/// Intercepts bare Return, Escape, D (Diff), and N (Native/Minimal toggle) ONLY while the SmallDiff preview panel is visible.
-/// Prevents keys from leaking into the host app while previewing.
+private struct PreviewKeyPolicy {
+    var allowEnter: Bool = false
+    var allowEscape: Bool = false
+    var allowToggleDiff: Bool = false
+    var allowToggleStyle: Bool = false
+}
+
+/// Intercepts bare Return, Escape, D (Diff), and N (Native/Minimal toggle) ONLY while the SmallDiff preview panel
+/// is visible and active for the captured host application & fresh selection.
+/// Never intercepts when selection is stale, when Shift/Cmd/Ctrl/Option is held, or after switching apps.
 private final class PreviewKeyInterceptor {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private let policyLock = NSLock()
+    private var policy = PreviewKeyPolicy()
     private let onEnter: () -> Void
     private let onEscape: () -> Void
     private let onToggleDiff: () -> Void
@@ -80,6 +90,18 @@ private final class PreviewKeyInterceptor {
 
     deinit {
         stop()
+    }
+
+    func updatePolicy(_ newPolicy: PreviewKeyPolicy) {
+        policyLock.lock()
+        policy = newPolicy
+        policyLock.unlock()
+    }
+
+    private func currentPolicy() -> PreviewKeyPolicy {
+        policyLock.lock()
+        defer { policyLock.unlock() }
+        return policy
     }
 
     func start() {
@@ -103,28 +125,43 @@ private final class PreviewKeyInterceptor {
             }
 
             let flags = event.flags
-            let disallowedModifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate]
+            let disallowedModifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
             if !flags.intersection(disallowedModifiers).isEmpty {
                 return Unmanaged.passUnretained(event)
             }
 
+            let policy = interceptor.currentPolicy()
             let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            if keyCode == kVK_Escape {
+
+            if keyCode == kVK_Escape, policy.allowEscape {
                 DispatchQueue.main.async { interceptor.onEscape() }
                 return nil
             }
-            if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
+            if (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter), policy.allowEnter {
                 DispatchQueue.main.async { interceptor.onEnter() }
                 return nil
             }
-            if keyCode == kVK_ANSI_D && !flags.contains(.maskShift) {
-                DispatchQueue.main.async { interceptor.onToggleDiff() }
-                return nil
+
+            // Use layout-aware Unicode character matching so D/N work accurately on QWERTY, Dvorak, and Colemak.
+            var unicodeChars = [UniChar](repeating: 0, count: 4)
+            var actualLength: Int = 0
+            event.keyboardGetUnicodeString(
+                maxStringLength: unicodeChars.count,
+                actualStringLength: &actualLength,
+                unicodeString: &unicodeChars
+            )
+            if actualLength == 1, let scalar = UnicodeScalar(unicodeChars[0]) {
+                let char = Character(scalar).lowercased()
+                if char == "d", policy.allowToggleDiff {
+                    DispatchQueue.main.async { interceptor.onToggleDiff() }
+                    return nil
+                }
+                if char == "n", policy.allowToggleStyle {
+                    DispatchQueue.main.async { interceptor.onToggleStyle() }
+                    return nil
+                }
             }
-            if keyCode == kVK_ANSI_N && !flags.contains(.maskShift) {
-                DispatchQueue.main.async { interceptor.onToggleStyle() }
-                return nil
-            }
+
             return Unmanaged.passUnretained(event)
         }
 
@@ -172,6 +209,7 @@ final class FloatingPanelController {
     private var toastPanel: NonActivatingPanel?
     private var toastHideWorkItem: DispatchWorkItem?
     private var keyInterceptor: PreviewKeyInterceptor?
+    private var appSwitchObserver: NSObjectProtocol?
 
     private var latestSnapshot: MacSelectionSnapshot?
     private var capturedSnapshot: MacSelectionSnapshot?
@@ -204,9 +242,27 @@ final class FloatingPanelController {
 
     func start() {
         monitor.start()
+        if appSwitchObserver == nil {
+            appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    self?.handleFrontmostAppChanged(to: app.processIdentifier)
+                }
+            }
+        }
     }
 
     func stop() {
+        if let observer = appSwitchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            appSwitchObserver = nil
+        }
         monitor.stop()
         dismissAll()
     }
@@ -217,24 +273,41 @@ final class FloatingPanelController {
         hidePreview()
         hideToast()
         capturedSnapshot = nil
+        latestSnapshot = nil
     }
 
     /// Invoked by global shortcut (`Option + Shift + R`) or menu bar "Refine Selection Now".
-    /// If no text is highlighted, safely grabs the current sentence around the cursor when supported.
+    /// Strictly respects live probe results — never falls back to a stale snapshot if the user is now
+    /// in a password field, non-editable view, SmallDiff's own window, or empty selection.
     func triggerRefineFromHotkey() {
         guard !session.state.isLoading else { return }
         let probe = monitor.probeCurrentSelectionOrSentenceSync()
-        if let snapshot = probe.snapshot ?? latestSnapshot {
+        switch probe {
+        case .found(let snapshot):
             latestSnapshot = snapshot
-            triggerRefine()
-            return
-        }
-        if let hint = probe.userHint {
-            showToast(hint)
+            triggerRefine(with: snapshot)
+        default:
+            latestSnapshot = nil
+            hidePill()
+            if let hint = probe.userHint {
+                showToast(hint)
+            }
         }
     }
 
-    // MARK: - Selection Handling
+    // MARK: - Selection & App Switch Handling
+
+    private func handleFrontmostAppChanged(to pid: pid_t) {
+        if let capturedPID = capturedSnapshot?.pid, pid != capturedPID {
+            // Stop intercepting keys immediately when switching to another app so we never hijack typing elsewhere.
+            keyInterceptor?.stop()
+            session.notifySelectionChanged(currentAnchor: nil)
+        }
+        if let latestPID = latestSnapshot?.pid, pid != latestPID {
+            latestSnapshot = nil
+            hidePill()
+        }
+    }
 
     private func handleSelectionSnapshot(_ snapshot: MacSelectionSnapshot?) {
         latestSnapshot = snapshot
@@ -254,11 +327,21 @@ final class FloatingPanelController {
 
     // MARK: - Actions
 
-    private func triggerRefine() {
-        guard let snapshot = latestSnapshot ?? monitor.captureCurrentSnapshotSync() else {
+    private func triggerRefineFromPill() {
+        let probe = monitor.probeCurrentSelectionSync()
+        guard case .found(let snapshot) = probe else {
+            latestSnapshot = nil
             hidePill()
+            if let hint = probe.userHint {
+                showToast(hint)
+            }
             return
         }
+        latestSnapshot = snapshot
+        triggerRefine(with: snapshot)
+    }
+
+    private func triggerRefine(with snapshot: MacSelectionSnapshot) {
         capturedSnapshot = snapshot
         hidePill()
         hideToast()
@@ -308,7 +391,8 @@ final class FloatingPanelController {
 
     private func handleEnterKey() {
         switch session.state {
-        case .preview(_, let outcome, _, _):
+        case .preview(_, let outcome, _, let isStale):
+            guard !isStale else { return }
             if session.state.canReplace {
                 performReplace()
             } else if case .looksGood = outcome {
@@ -317,7 +401,6 @@ final class FloatingPanelController {
         case .awaitingExternalConsent:
             approveExternalConsent()
         default:
-            // Consume Enter without passing through to host app.
             break
         }
     }
@@ -357,7 +440,7 @@ final class FloatingPanelController {
     private func showPill(near selectionBounds: CGRect?) {
         if pillPanel == nil {
             let view = RefinePillView { [weak self] in
-                self?.triggerRefine()
+                self?.triggerRefineFromPill()
             }
             let hosting = FirstMouseHostingView(rootView: view)
             hosting.layoutSubtreeIfNeeded()
@@ -416,6 +499,52 @@ final class FloatingPanelController {
             previewPanel = panel
         }
 
+        updateKeyInterceptor(for: state)
+    }
+
+    private func updateKeyInterceptor(for state: RefineSessionState) {
+        let isSameHostApp: Bool
+        if let capturedPID = capturedSnapshot?.pid,
+           let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            isSameHostApp = (capturedPID == frontmostPID)
+        } else {
+            isSameHostApp = false
+        }
+
+        guard isSameHostApp else {
+            keyInterceptor?.stop()
+            return
+        }
+
+        let policy: PreviewKeyPolicy
+        switch state {
+        case .idle:
+            keyInterceptor?.stop()
+            return
+        case .awaitingExternalConsent:
+            policy = PreviewKeyPolicy(allowEnter: true, allowEscape: true, allowToggleDiff: false, allowToggleStyle: true)
+        case .loading:
+            policy = PreviewKeyPolicy(allowEnter: false, allowEscape: true, allowToggleDiff: false, allowToggleStyle: false)
+        case .preview(_, let outcome, _, let isStale):
+            if isStale {
+                // Never hijack typing once the user has moved on or edited the document; they can still click Copy/Cancel.
+                keyInterceptor?.stop()
+                return
+            }
+            policy = PreviewKeyPolicy(
+                allowEnter: true,
+                allowEscape: true,
+                allowToggleDiff: outcome.hasChanges,
+                allowToggleStyle: true
+            )
+        case .error(_, _, let isStale):
+            if isStale {
+                keyInterceptor?.stop()
+                return
+            }
+            policy = PreviewKeyPolicy(allowEnter: false, allowEscape: true, allowToggleDiff: false, allowToggleStyle: false)
+        }
+
         if keyInterceptor == nil {
             keyInterceptor = PreviewKeyInterceptor(
                 onEnter: { [weak self] in self?.handleEnterKey() },
@@ -424,6 +553,7 @@ final class FloatingPanelController {
                 onToggleStyle: { [weak self] in self?.toggleStyleFromKeyboard() }
             )
         }
+        keyInterceptor?.updatePolicy(policy)
         keyInterceptor?.start()
     }
 

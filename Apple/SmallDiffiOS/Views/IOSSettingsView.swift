@@ -150,7 +150,7 @@ struct IOSSettingsView: View {
                     LabeledContent("Provider", value: configManager.activeConfig.provider.displayName)
                     LabeledContent("Endpoint", value: configManager.activeConfig.displayDestination)
                     LabeledContent("Model", value: configManager.activeConfig.modelName)
-                    LabeledContent("Style", value: configManager.activeConfig.defaultStyle.displayName)
+                    LabeledContent("Style", value: defaultStyle.displayName)
                 }
 
                 Section("Privacy") {
@@ -177,9 +177,11 @@ struct IOSSettingsView: View {
     private func fetchModels() {
         isLoadingModels = true
         statusMessage = nil
+        let targetProvider = provider
+        let targetURL = baseURLString
         let draft = ServiceConfig(
-            provider: provider,
-            baseURLString: baseURLString,
+            provider: targetProvider,
+            baseURLString: targetURL,
             modelName: modelName,
             defaultStyle: defaultStyle
         )
@@ -189,6 +191,7 @@ struct IOSSettingsView: View {
                let probe = await LocalNetworkHelper.probeIfLocalNetwork(url: validURL),
                probe == .permissionDenied {
                 await MainActor.run {
+                    guard provider == targetProvider && baseURLString == targetURL else { return }
                     isLoadingModels = false
                     isError = true
                     statusMessage = "Local Network permission denied. Enable it in iOS Settings → Privacy & Security → Local Network."
@@ -198,6 +201,7 @@ struct IOSSettingsView: View {
 
             let result = await configManager.fetchAvailableModels(draftConfig: draft, draftAPIKey: key)
             await MainActor.run {
+                guard provider == targetProvider && baseURLString == targetURL else { return }
                 isLoadingModels = false
                 switch result {
                 case .success(let models):

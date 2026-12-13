@@ -58,4 +58,33 @@ final class SentenceExtractorTests: XCTestCase {
             XCTAssertEqual(sliced, "Heads up 👋 I'll probally be late.")
         }
     }
+
+    func testIndentedLineGrabsSentenceInsteadOfReturningNil() {
+        let text = "First line.\n   Second line with typo."
+        let caretInIndent = (text as NSString).range(of: "\n").location + 2
+        let extracted = SentenceExtractor.extractSentence(in: text, caretUTF16Offset: caretInIndent)
+        XCTAssertEqual(extracted?.text, "Second line with typo.")
+    }
+
+    func testClosingQuotesAndParenthesesDoNotMergeSentences() {
+        let quoted = #"He said "hello." Next sentence."#
+        let offsetFirst = (quoted as NSString).range(of: "hello").location
+        XCTAssertEqual(SentenceExtractor.extractSentence(in: quoted, caretUTF16Offset: offsetFirst)?.text, #"He said "hello.""#)
+
+        let offsetSecond = (quoted as NSString).range(of: "Next").location
+        XCTAssertEqual(SentenceExtractor.extractSentence(in: quoted, caretUTF16Offset: offsetSecond)?.text, "Next sentence.")
+
+        let parens = "Fix this (see docs.) Next item."
+        let offsetParens = (parens as NSString).range(of: "docs").location
+        XCTAssertEqual(SentenceExtractor.extractSentence(in: parens, caretUTF16Offset: offsetParens)?.text, "Fix this (see docs.)")
+    }
+
+    func testMultiPunctuationStaysAttachedToSentence() {
+        let text = "Wait what?! Really!!!"
+        let offsetFirst = (text as NSString).range(of: "what").location
+        XCTAssertEqual(SentenceExtractor.extractSentence(in: text, caretUTF16Offset: offsetFirst)?.text, "Wait what?!")
+
+        let offsetSecond = (text as NSString).range(of: "Really").location
+        XCTAssertEqual(SentenceExtractor.extractSentence(in: text, caretUTF16Offset: offsetSecond)?.text, "Really!!!")
+    }
 }

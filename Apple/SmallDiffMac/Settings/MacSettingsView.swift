@@ -35,7 +35,7 @@ struct MacSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 11) {
                 providerCardPicker
 
                 if provider == .appleOnDevice {
@@ -93,7 +93,7 @@ struct MacSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .padding(20)
+            .padding(16)
         }
         .task {
             appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
@@ -133,7 +133,7 @@ struct MacSettingsView: View {
                 providerCard(
                     kind: .ollama,
                     title: "Local Ollama",
-                    subtitle: "On-Device • M2",
+                    subtitle: "On-Device • Local",
                     icon: "desktopcomputer"
                 )
 
@@ -287,7 +287,7 @@ struct MacSettingsView: View {
                     }
                 }
             } else if provider == .ollama {
-                Text("Recommended for Mac M2: `ollama pull gemma4:e4b` (fast) or `ollama pull qwen3.5:9b` (16 GB+).")
+                Text("Recommended for Apple Silicon Macs: `ollama pull gemma4:e4b` (fast) or `ollama pull qwen3.5:9b` (16 GB+).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -383,11 +383,19 @@ struct MacSettingsView: View {
         if !silentOnFailure {
             statusMessage = nil
         }
-        let draft = ServiceConfig(provider: provider, baseURLString: baseURLString, modelName: modelName)
+        let targetProvider = provider
+        let targetURL = baseURLString
+        let draft = ServiceConfig(
+            provider: targetProvider,
+            baseURLString: targetURL,
+            modelName: modelName,
+            defaultStyle: configManager.activeConfig.defaultStyle
+        )
         let key = apiKey
         Task {
             let result = await configManager.fetchAvailableModels(draftConfig: draft, draftAPIKey: key)
             await MainActor.run {
+                guard provider == targetProvider && baseURLString == targetURL else { return }
                 isLoadingModels = false
                 switch result {
                 case .success(let models):

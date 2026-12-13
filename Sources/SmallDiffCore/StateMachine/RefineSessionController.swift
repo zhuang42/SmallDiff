@@ -111,31 +111,7 @@ public final class RefineSessionController {
             return true
         }
 
-        if config.provider.requiresNetworkEndpoint {
-            let url: URL
-            do {
-                url = try config.validatedURL()
-            } catch let error as RefineError {
-                state = .error(anchor: anchor, error: error, isSelectionStale: false)
-                return true
-            } catch {
-                state = .error(anchor: anchor, error: .invalidConfiguration(error.localizedDescription), isSelectionStale: false)
-                return true
-            }
-
-            if EndpointTrust.requiresExternalConsent(for: url),
-               let originKey = EndpointTrust.normalizedOrigin(for: url),
-               !configManager.hasConsented(toOrigin: originKey) {
-                state = .awaitingExternalConsent(
-                    destination: config.displayDestination,
-                    originKey: originKey,
-                    anchor: anchor
-                )
-                return true
-            }
-        }
-
-        startRequest(anchor: anchor, config: config, style: resolvedStyle)
+        validateAndStartOrConsent(anchor: anchor, config: config, style: resolvedStyle, initiallyStale: false)
         return true
     }
 
@@ -147,12 +123,8 @@ public final class RefineSessionController {
         currentAnchor: SelectionAnchor?,
         hasFullAccess: Bool = true
     ) -> Bool {
-        if activeStyle == newStyle {
-            if case .error = state {
-                // Allow re-running via retry below if desired; otherwise no-op.
-            } else {
-                return false
-            }
+        guard activeStyle != newStyle else {
+            return false
         }
 
         switch state {
@@ -163,7 +135,7 @@ public final class RefineSessionController {
             activeStyle = newStyle
             return true
         case .loading(let anchor, _):
-            let wasStale = selectionBecameStaleDuringLoad || (currentAnchor != nil && currentAnchor != anchor)
+            let wasStale = selectionBecameStaleDuringLoad || (currentAnchor != anchor)
             activeStyle = newStyle
             guard hasFullAccess else {
                 invalidateInFlight()
@@ -171,11 +143,11 @@ public final class RefineSessionController {
                 return true
             }
             configManager.reloadFromStorage()
-            startRequest(anchor: anchor, config: configManager.activeConfig, style: newStyle, initiallyStale: wasStale)
+            validateAndStartOrConsent(anchor: anchor, config: configManager.activeConfig, style: newStyle, initiallyStale: wasStale)
             return true
         case .preview(let anchor, _, _, let isStale),
              .error(let anchor, _, let isStale):
-            let wasStale = isStale || (currentAnchor != nil && currentAnchor != anchor)
+            let wasStale = isStale || (currentAnchor != anchor)
             activeStyle = newStyle
             guard hasFullAccess else {
                 invalidateInFlight()
@@ -183,7 +155,7 @@ public final class RefineSessionController {
                 return true
             }
             configManager.reloadFromStorage()
-            startRequest(anchor: anchor, config: configManager.activeConfig, style: newStyle, initiallyStale: wasStale)
+            validateAndStartOrConsent(anchor: anchor, config: configManager.activeConfig, style: newStyle, initiallyStale: wasStale)
             return true
         }
     }
@@ -230,8 +202,44 @@ public final class RefineSessionController {
             return false
         }
         configManager.reloadFromStorage()
-        startRequest(anchor: anchor, config: configManager.activeConfig, style: activeStyle)
+        validateAndStartOrConsent(anchor: anchor, config: configManager.activeConfig, style: activeStyle, initiallyStale: false)
         return true
+    }
+
+    private func validateAndStartOrConsent(
+        anchor: SelectionAnchor,
+        config: ServiceConfig,
+        style: RefineStyle,
+        initiallyStale: Bool
+    ) {
+        if config.provider.requiresNetworkEndpoint {
+            let url: URL
+            do {
+                url = try config.validatedURL()
+            } catch let error as RefineError {
+                invalidateInFlight()
+                state = .error(anchor: anchor, error: error, isSelectionStale: initiallyStale)
+                return
+            } catch {
+                invalidateInFlight()
+                state = .error(anchor: anchor, error: .invalidConfiguration(error.localizedDescription), isSelectionStale: initiallyStale)
+                return
+            }
+
+            if EndpointTrust.requiresExternalConsent(for: url),
+               let originKey = EndpointTrust.normalizedOrigin(for: url),
+               !configManager.hasConsented(toOrigin: originKey) {
+                invalidateInFlight()
+                state = .awaitingExternalConsent(
+                    destination: config.displayDestination,
+                    originKey: originKey,
+                    anchor: anchor
+                )
+                return
+            }
+        }
+
+        startRequest(anchor: anchor, config: config, style: style, initiallyStale: initiallyStale)
     }
 
     /// Cancels any in-flight request and closes the preview/session immediately.

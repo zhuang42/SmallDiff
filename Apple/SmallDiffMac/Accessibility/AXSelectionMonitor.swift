@@ -135,6 +135,26 @@ final class AXSelectionMonitor {
         "AXSearchField"
     ]
 
+    private struct ProbeContext {
+        let frontmostPID: pid_t?
+        let frontmostBundleID: String?
+        let frontmostAppName: String?
+        let isSecureEventInput: Bool
+        let primaryScreenHeight: CGFloat
+
+        @MainActor
+        static func captureCurrent() -> ProbeContext {
+            let app = NSWorkspace.shared.frontmostApplication
+            return ProbeContext(
+                frontmostPID: app?.processIdentifier,
+                frontmostBundleID: app?.bundleIdentifier,
+                frontmostAppName: app?.localizedName,
+                isSecureEventInput: IsSecureEventInputEnabled(),
+                primaryScreenHeight: NSScreen.screens.first?.frame.height ?? 0
+            )
+        }
+    }
+
     var onSnapshotChanged: ((MacSelectionSnapshot?) -> Void)?
 
     private let axQueue = DispatchQueue(label: "com.smalldiff.ax.monitor", qos: .userInteractive)
@@ -142,6 +162,7 @@ final class AXSelectionMonitor {
     private var mouseUpMonitor: Any?
     private var keyUpMonitor: Any?
     private var fallbackPollTimer: Timer?
+    private var pendingRefreshWorkItem: DispatchWorkItem?
     private var currentObserver: AXObserver?
     private var currentObservedPID: pid_t = 0
     private var enabledAXPIDs: Set<pid_t> = []
@@ -177,11 +198,10 @@ final class AXSelectionMonitor {
 
         // Catch drag-selections, double-clicks, and Shift+Arrow selections in native and web inputs.
         mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
-            self?.scheduleRefresh(delayMilliseconds: 60)
-            self?.scheduleRefresh(delayMilliseconds: 220)
+            self?.scheduleRefresh(delayMilliseconds: 65)
         }
         keyUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp]) { [weak self] _ in
-            self?.scheduleRefresh(delayMilliseconds: 80)
+            self?.scheduleRefresh(delayMilliseconds: 85)
         }
 
         // Lightweight fallback poll catches web/Electron editors that don't emit AXSelectedTextChanged reliably.
@@ -197,6 +217,9 @@ final class AXSelectionMonitor {
     func stop() {
         guard isStarted else { return }
         isStarted = false
+
+        pendingRefreshWorkItem?.cancel()
+        pendingRefreshWorkItem = nil
 
         if let appNapActivity {
             ProcessInfo.processInfo.endActivity(appNapActivity)
@@ -227,39 +250,46 @@ final class AXSelectionMonitor {
     }
 
     /// Synchronous snapshot capture used for atomic pre-flight verification immediately before replacement.
+    @MainActor
     func captureCurrentSnapshotSync() -> MacSelectionSnapshot? {
         probeCurrentSelectionSync().snapshot
     }
 
     /// Synchronous diagnostic probe used by manual shortcut (`Option + Shift + R`) to show clear feedback if blocked.
+    @MainActor
     func probeCurrentSelectionSync() -> SelectionProbeResult {
-        axQueue.sync {
-            probeFocusedSelection(selfPID: selfPID)
+        let context = ProbeContext.captureCurrent()
+        return axQueue.sync {
+            probeFocusedSelection(selfPID: selfPID, context: context)
         }
     }
 
     /// Used by `Option + Shift + R`: uses existing highlighted text first; if nothing is highlighted
     /// inside an editable field whose `kAXSelectedTextRangeAttribute` is settable, safely selects ONLY
     /// the current sentence around the cursor via `SentenceExtractor` and returns a verified snapshot.
+    @MainActor
     func probeCurrentSelectionOrSentenceSync() -> SelectionProbeResult {
-        axQueue.sync {
-            let initial = probeFocusedSelection(selfPID: selfPID)
+        let context = ProbeContext.captureCurrent()
+        return axQueue.sync {
+            let initial = probeFocusedSelection(selfPID: selfPID, context: context)
             guard case .noSelection = initial else {
                 return initial
             }
-            return trySelectCurrentSentenceAroundCaret(selfPID: selfPID) ?? .noSelection
+            return trySelectCurrentSentenceAroundCaret(selfPID: selfPID, context: context) ?? .noSelection
         }
     }
 
-    private func trySelectCurrentSentenceAroundCaret(selfPID: pid_t) -> SelectionProbeResult? {
+    private func trySelectCurrentSentenceAroundCaret(
+        selfPID: pid_t,
+        context: ProbeContext
+    ) -> SelectionProbeResult? {
         guard AccessibilityPermissions.isTrusted(prompt: false),
-              !IsSecureEventInputEnabled(),
-              let frontmost = NSWorkspace.shared.frontmostApplication,
-              frontmost.processIdentifier != selfPID else {
+              !context.isSecureEventInput,
+              let pid = context.frontmostPID,
+              pid != selfPID else {
             return nil
         }
 
-        let pid = frontmost.processIdentifier
         guard let element = copyFocusedElement(for: pid) else { return nil }
         AXUIElementSetMessagingTimeout(element, 0.4)
         guard !isSecureTextElement(element) else { return .secureField }
@@ -284,8 +314,13 @@ final class AXSelectionMonitor {
         }
 
         // Re-probe so bounds, digest, and selected text come directly from the live element.
-        guard case .found(let liveSnapshot) = probeFocusedSelection(selfPID: selfPID),
+        guard case .found(let liveSnapshot) = probeFocusedSelection(selfPID: selfPID, context: context),
               liveSnapshot.selectedText == extracted.text else {
+            // Restore original caret so we never leave the user's editor with an unintended selection.
+            var restoreRange = caretRange
+            if let axRestore = AXValueCreate(.cfRange, &restoreRange) {
+                AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRestore)
+            }
             return nil
         }
 
@@ -326,8 +361,7 @@ final class AXSelectionMonitor {
         }
 
         attachObserver(to: pid)
-        scheduleRefresh(delayMilliseconds: 80)
-        scheduleRefresh(delayMilliseconds: 260)
+        scheduleRefresh(delayMilliseconds: 90)
     }
 
     private func attachObserver(to pid: pid_t) {
@@ -335,7 +369,7 @@ final class AXSelectionMonitor {
         let callback: AXObserverCallback = { _, _, _, refcon in
             guard let refcon else { return }
             let monitor = Unmanaged<AXSelectionMonitor>.fromOpaque(refcon).takeUnretainedValue()
-            monitor.scheduleRefresh(delayMilliseconds: 40)
+            monitor.scheduleRefresh(delayMilliseconds: 45)
         }
 
         let err = AXObserverCreate(pid, callback, &observer)
@@ -366,18 +400,35 @@ final class AXSelectionMonitor {
         currentObservedPID = 0
     }
 
+    /// Coalesces rapid mouse/key/observer triggers on the Main Thread, captures AppKit/Carbon state safely on Main,
+    /// then dispatches the Accessibility IPC probe onto `axQueue`.
     private func scheduleRefresh(delayMilliseconds: Int) {
-        let work = { [weak self] in
-            guard let self else { return }
-            let snapshot = self.probeFocusedSelection(selfPID: self.selfPID).snapshot
-            DispatchQueue.main.async { [weak self] in
-                self?.deliverSnapshot(snapshot)
+        let enqueueOnMain = { [weak self] in
+            guard let self, self.isStarted else { return }
+            self.pendingRefreshWorkItem?.cancel()
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self, self.isStarted else { return }
+                let context = MainActor.assumeIsolated { ProbeContext.captureCurrent() }
+                self.axQueue.async { [weak self] in
+                    guard let self else { return }
+                    let snapshot = self.probeFocusedSelection(selfPID: self.selfPID, context: context).snapshot
+                    DispatchQueue.main.async { [weak self] in
+                        self?.deliverSnapshot(snapshot)
+                    }
+                }
+            }
+            self.pendingRefreshWorkItem = workItem
+            if delayMilliseconds <= 0 {
+                DispatchQueue.main.async(execute: workItem)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMilliseconds), execute: workItem)
             }
         }
-        if delayMilliseconds <= 0 {
-            axQueue.async(execute: work)
+
+        if Thread.isMainThread {
+            enqueueOnMain()
         } else {
-            axQueue.asyncAfter(deadline: .now() + .milliseconds(delayMilliseconds), execute: work)
+            DispatchQueue.main.async(execute: enqueueOnMain)
         }
     }
 
@@ -406,20 +457,19 @@ final class AXSelectionMonitor {
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
-    private func probeFocusedSelection(selfPID: pid_t) -> SelectionProbeResult {
+    private func probeFocusedSelection(selfPID: pid_t, context: ProbeContext) -> SelectionProbeResult {
         guard AccessibilityPermissions.isTrusted(prompt: false) else {
             return .untrusted
         }
 
         // Hard guard: never read or act while Secure Event Input is active (passwords, Keychain prompts).
-        if IsSecureEventInputEnabled() {
+        if context.isSecureEventInput {
             return .secureField
         }
 
-        guard let frontmost = NSWorkspace.shared.frontmostApplication else {
+        guard let pid = context.frontmostPID else {
             return .noFocusedElement(appName: nil)
         }
-        let pid = frontmost.processIdentifier
         if pid == selfPID {
             return .ownApp
         }
@@ -427,7 +477,7 @@ final class AXSelectionMonitor {
         guard let element = copyFocusedElement(for: pid) else {
             // Enable web/Electron accessibility lazily in case the app isn't in our preset list.
             enableWebAccessibilityOnce(pid: pid)
-            return .noFocusedElement(appName: frontmost.localizedName)
+            return .noFocusedElement(appName: context.frontmostAppName)
         }
         AXUIElementSetMessagingTimeout(element, 0.4)
 
@@ -466,12 +516,6 @@ final class AXSelectionMonitor {
             return .noSelection
         }
 
-        // Require at least one explicit selection indicator (range > 0, marker range, or non-empty AXSelectedText)
-        // and ensure we didn't accidentally receive a full-field string when nothing is selected.
-        if selectedRange == nil && markerRange == nil {
-            // AXSelectedText without range or marker range is still valid when directly returned by the element.
-        }
-
         // Compute a local-only SHA-256 digest of the field value for staleness verification (never transmitted).
         let valueDigest = SelectionAnchor.localDigest(
             Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString)
@@ -484,10 +528,10 @@ final class AXSelectionMonitor {
 
         let boundsAppKit: CGRect?
         if let exactBoundsQuartz {
-            boundsAppKit = Self.convertQuartzRectToAppKit(exactBoundsQuartz)
+            boundsAppKit = Self.convertQuartzRectToAppKit(exactBoundsQuartz, primaryScreenHeight: context.primaryScreenHeight)
         } else if let frame = Self.copyElementFrame(element), frame.height <= 64 {
             // Single-line text fields have a tight, accurate frame; multi-line editors fall back to pointer location.
-            boundsAppKit = Self.convertQuartzRectToAppKit(frame)
+            boundsAppKit = Self.convertQuartzRectToAppKit(frame, primaryScreenHeight: context.primaryScreenHeight)
         } else {
             boundsAppKit = nil
         }
@@ -495,7 +539,7 @@ final class AXSelectionMonitor {
         return .found(
             MacSelectionSnapshot(
                 pid: pid,
-                bundleIdentifier: frontmost.bundleIdentifier,
+                bundleIdentifier: context.frontmostBundleID,
                 element: element,
                 selectedRange: selectedRange,
                 markerRangeHash: markerRangeHash,
@@ -700,11 +744,10 @@ final class AXSelectionMonitor {
     }
 
     /// Converts top-left Quartz global display coordinates to bottom-left AppKit screen coordinates.
-    static func convertQuartzRectToAppKit(_ quartzRect: CGRect) -> CGRect {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    static func convertQuartzRectToAppKit(_ quartzRect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
         return CGRect(
             x: quartzRect.origin.x,
-            y: primaryHeight - quartzRect.origin.y - quartzRect.height,
+            y: primaryScreenHeight - quartzRect.origin.y - quartzRect.height,
             width: quartzRect.width,
             height: quartzRect.height
         )

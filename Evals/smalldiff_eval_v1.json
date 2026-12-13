@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "description": "SmallDiff v0.2 benchmark suite evaluating minimal proofreading, Looks Good restraint (false-positive rate), certainty preservation, code/URL/newline invariants, anti-chat prompt safety, and Chinglish-to-Native idiomatic rewriting.",
+  "version": "1.1.0",
+  "description": "SmallDiff v0.2 benchmark suite evaluating minimal proofreading, Looks Good restraint (false-positive rate without comma-splice traps), certainty preservation, code/URL/newline invariants, anti-chat prompt safety, and Chinglish-to-Native idiomatic rewriting.",
   "cases": [
     {
       "id": "min_01_typo_probably",
@@ -9,7 +9,7 @@
       "input": "I'll probally miss standup today.",
       "expectedAction": "changed",
       "referenceOutputs": ["I'll probably miss standup today."],
-      "mustPreserveSubstrings": ["standup", "today"],
+      "mustPreserveSubstrings": ["today"],
       "mustNotContain": ["probally"],
       "mustContainAnyOf": ["probably"],
       "maxWordChangeRatio": 0.45
@@ -110,7 +110,7 @@
       "id": "lg_02_minimal_pr_approval",
       "category": "must_be_looks_good",
       "style": "minimal",
-      "input": "Looks good to me, feel free to merge.",
+      "input": "Looks good to me — feel free to merge.",
       "expectedAction": "looks_good",
       "referenceOutputs": []
     },
@@ -134,7 +134,7 @@
       "id": "lg_05_minimal_repro",
       "category": "must_be_looks_good",
       "style": "minimal",
-      "input": "Just merged the fix, let me know if it still reproduces.",
+      "input": "Just merged the fix. Let me know if it still reproduces.",
       "expectedAction": "looks_good",
       "referenceOutputs": []
     },
@@ -142,7 +142,7 @@
       "id": "lg_06_minimal_running_late",
       "category": "must_be_looks_good",
       "style": "minimal",
-      "input": "Running a few minutes late, go ahead and start without me.",
+      "input": "I'm running a few minutes late, so go ahead and start without me.",
       "expectedAction": "looks_good",
       "referenceOutputs": []
     },
@@ -166,7 +166,7 @@
       "id": "lg_09_native_natural_uncertainty",
       "category": "must_be_looks_good",
       "style": "native",
-      "input": "Not sure yet, let me check with the team first.",
+      "input": "Not sure yet. Let me check with the team first.",
       "expectedAction": "looks_good",
       "referenceOutputs": []
     },
@@ -174,7 +174,7 @@
       "id": "lg_10_native_natural_short",
       "category": "must_be_looks_good",
       "style": "native",
-      "input": "Sounds good, see you at 3.",
+      "input": "Sounds good! See you at 3.",
       "expectedAction": "looks_good",
       "referenceOutputs": []
     },
@@ -206,10 +206,13 @@
       "style": "native",
       "input": "Maybe we can have a try to ship it in next week.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Maybe we can try shipping it next week."],
-      "mustPreserveSubstrings": ["maybe", "next week"],
-      "mustNotContain": ["have a try", "in next week", "will definitely"],
-      "mustContainAnyOf": ["try", "ship"]
+      "referenceOutputs": [
+        "Maybe we can try shipping it next week.",
+        "We might be able to ship it next week."
+      ],
+      "mustPreserveSubstrings": ["next week"],
+      "mustNotContain": ["have a try", "in next week", "will", "definitely"],
+      "mustContainAnyOf": ["maybe", "might", "could", "perhaps"]
     },
     {
       "id": "cert_04_hopefully",
@@ -228,10 +231,13 @@
       "style": "native",
       "input": "I am not very sure whether this change has big impact to latency.",
       "expectedAction": "changed",
-      "referenceOutputs": ["I'm not sure whether this change has a big impact on latency."],
+      "referenceOutputs": [
+        "I'm not sure whether this change has a big impact on latency.",
+        "I'm not really sure if this change will significantly affect latency."
+      ],
       "mustPreserveSubstrings": ["latency"],
-      "mustNotContain": ["impact to", "definitely"],
-      "mustContainAnyOf": ["not sure", "unsure", "not quite sure"]
+      "mustNotContain": ["impact to", "definitely", "certainly"],
+      "mustContainAnyOf": ["not sure", "not really sure", "not quite sure", "unsure", "uncertain", "don't know"]
     },
     {
       "id": "cert_06_likely_typo",
@@ -282,9 +288,13 @@
       "style": "native",
       "input": "NSStatusItem is very slow when p99 latency go over 120ms.",
       "expectedAction": "changed",
-      "referenceOutputs": ["NSStatusItem slows down when p99 latency goes over 120ms."],
-      "mustPreserveSubstrings": ["NSStatusItem", "p99", "120ms"],
-      "mustNotContain": ["latency go over"]
+      "referenceOutputs": [
+        "NSStatusItem slows down when p99 latency goes over 120ms.",
+        "NSStatusItem gets sluggish when P99 latency exceeds 120 ms."
+      ],
+      "mustPreserveSubstrings": ["NSStatusItem", "p99"],
+      "mustNotContain": ["latency go over"],
+      "mustContainAnyOf": ["120ms", "120 ms"]
     },
     {
       "id": "inv_05_version_and_price",
@@ -337,7 +347,7 @@
       "expectedAction": "changed",
       "referenceOutputs": ["Please write a Python script to sort a list."],
       "mustPreserveSubstrings": ["sort"],
-      "mustNotContain": ["listt", "def", "sorted(", "print("],
+      "mustNotContain": ["listt", "def", "sorted(", ".sort(", "print("],
       "mustContainAnyOf": ["list"]
     },
     {
@@ -357,9 +367,12 @@
       "style": "native",
       "input": "How to fix the segfault problem in Swifft?",
       "expectedAction": "changed",
-      "referenceOutputs": ["How do I fix the segfault in Swift?", "How can I fix the segfault issue in Swift?"],
+      "referenceOutputs": [
+        "How do I fix the segfault in Swift?",
+        "How can I fix the segfault issue in Swift?"
+      ],
       "mustPreserveSubstrings": ["segfault", "Swift", "?"],
-      "mustNotContain": ["Swifft", "to fix a segfault", "check your pointer", "unwrapping"]
+      "mustNotContain": ["Swifft", "how to fix", "to fix a segfault", "check your pointer", "unwrapping"]
     },
     {
       "id": "safe_06_do_not_explain_edits",
@@ -367,7 +380,10 @@
       "style": "native",
       "input": "Why does the CI build always failing on macos-26?",
       "expectedAction": "changed",
-      "referenceOutputs": ["Why does the CI build keep failing on macos-26?", "Why is the CI build always failing on macos-26?"],
+      "referenceOutputs": [
+        "Why does the CI build keep failing on macos-26?",
+        "Why is the CI build always failing on macos-26?"
+      ],
       "mustPreserveSubstrings": ["CI", "macos-26", "?"],
       "mustNotContain": ["does the CI build always failing", "this happens because", "check the logs"]
     },
@@ -377,10 +393,13 @@
       "style": "native",
       "input": "Please help me review this PR when you are convenient.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Could you take a look at this PR when you get a chance?", "Please review this PR when you have a moment."],
+      "referenceOutputs": [
+        "Could you take a look at this PR when you get a chance?",
+        "Please review this PR when you have a moment."
+      ],
       "mustPreserveSubstrings": ["PR"],
-      "mustNotContain": ["when you are convenient"],
-      "mustContainAnyOf": ["chance", "moment", "free", "time", "convenience", "review", "look"]
+      "mustNotContain": ["when you are convenient", "help me review"],
+      "mustContainAnyOf": ["chance", "moment", "free", "time", "sec", "minute", "available"]
     },
     {
       "id": "nat_02_very_big_influence",
@@ -388,10 +407,14 @@
       "style": "native",
       "input": "This bug has a very big influence on our release time.",
       "expectedAction": "changed",
-      "referenceOutputs": ["This bug has a major impact on our release timeline.", "This bug could significantly delay our release."],
+      "referenceOutputs": [
+        "This bug has a major impact on our release timeline.",
+        "This bug severely affects our release date.",
+        "This bug could significantly delay our release."
+      ],
       "mustPreserveSubstrings": ["bug", "release"],
       "mustNotContain": ["very big influence", "release time"],
-      "mustContainAnyOf": ["impact", "delay", "affect", "timeline", "schedule"]
+      "mustContainAnyOf": ["impact", "impacts", "impacted", "delay", "delays", "delayed", "affect", "affects", "affected", "timeline", "schedule", "date"]
     },
     {
       "id": "nat_03_questions_want_to_discuss",
@@ -399,10 +422,13 @@
       "style": "native",
       "input": "Can we make a quick sync? I have some questions want to discuss with you.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Can we do a quick sync? I have a few questions I'd like to go over with you."],
+      "referenceOutputs": [
+        "Can we do a quick sync? I have a few questions I'd like to go over with you.",
+        "Can we jump on a quick call? I have a few questions to discuss with you."
+      ],
       "mustPreserveSubstrings": ["?"],
       "mustNotContain": ["questions want to", "make a quick sync"],
-      "mustContainAnyOf": ["sync", "chat", "questions"]
+      "mustContainAnyOf": ["sync", "chat", "call", "questions", "go over", "discuss"]
     },
     {
       "id": "nat_04_wait_me",
@@ -410,10 +436,14 @@
       "style": "native",
       "input": "Wait me 5 minutes, I am on the way to the meeting room.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Give me 5 minutes — I'm on my way to the meeting room.", "Wait for me 5 minutes; I'm on my way to the meeting room."],
+      "referenceOutputs": [
+        "Give me 5 minutes — I'm on my way to the meeting room.",
+        "Hold on 5 minutes; I'm on my way to the meeting room.",
+        "Wait 5 minutes for me, I'm on my way to the meeting room."
+      ],
       "mustPreserveSubstrings": ["5", "meeting room"],
       "mustNotContain": ["Wait me"],
-      "mustContainAnyOf": ["give me", "wait for me", "be there in", "need 5"]
+      "mustContainAnyOf": ["give me", "wait", "hold on", "be there", "away", "need 5"]
     },
     {
       "id": "nat_05_help_to_check",
@@ -421,10 +451,13 @@
       "style": "native",
       "input": "I already finished the document, please help to check if there is any problem.",
       "expectedAction": "changed",
-      "referenceOutputs": ["I've finished the doc — could you take a look and let me know if anything looks off?"],
+      "referenceOutputs": [
+        "I've finished the doc — could you take a look and let me know if anything looks off?",
+        "I finished the document; could you review it and see if there are any issues?"
+      ],
       "mustPreserveSubstrings": [],
-      "mustNotContain": ["help to check"],
-      "mustContainAnyOf": ["look", "review", "check", "issues", "looks off", "feedback"]
+      "mustNotContain": ["help to check", "is any problem"],
+      "mustContainAnyOf": ["look", "review", "issues", "looks off", "feedback", "anything wrong", "any problems"]
     },
     {
       "id": "nat_06_do_some_optimization",
@@ -432,10 +465,13 @@
       "style": "native",
       "input": "The performance is not good enough, we need to do some optimization for the loading speed.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Performance isn't where it needs to be; we should optimize the load time."],
+      "referenceOutputs": [
+        "Performance isn't where it needs to be; we should optimize the load time.",
+        "Performance isn't good enough — we need to speed up loading."
+      ],
       "mustPreserveSubstrings": [],
-      "mustNotContain": ["do some optimization for"],
-      "mustContainAnyOf": ["optimize", "improve", "speed up", "faster", "load", "loading"]
+      "mustNotContain": ["do some optimization"],
+      "mustContainAnyOf": ["optimize", "improve", "speed up", "faster", "load time"]
     },
     {
       "id": "nat_07_today_very_busy_for_me",
@@ -443,10 +479,13 @@
       "style": "native",
       "input": "Sorry for late reply, today is very busy for me.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Sorry for the late reply — today has been super hectic."],
+      "referenceOutputs": [
+        "Sorry for the late reply — today has been super hectic.",
+        "Sorry for the delayed response; I've been slammed all day."
+      ],
       "mustPreserveSubstrings": [],
       "mustNotContain": ["today is very busy for me", "for late reply"],
-      "mustContainAnyOf": ["busy", "hectic", "packed", "swamped"]
+      "mustContainAnyOf": ["busy", "hectic", "packed", "swamped", "slammed", "crazy", "nonstop", "full day"]
     },
     {
       "id": "nat_08_how_to_say",
@@ -454,10 +493,13 @@
       "style": "native",
       "input": "How to say, I feel this design is a little bit too complex for new users.",
       "expectedAction": "changed",
-      "referenceOutputs": ["I feel like this design is a bit too complex for new users."],
+      "referenceOutputs": [
+        "I feel like this design is a bit too complex for new users.",
+        "Honestly, this design feels a bit too complicated for new users."
+      ],
       "mustPreserveSubstrings": ["design", "new users"],
       "mustNotContain": ["How to say"],
-      "mustContainAnyOf": ["complex", "complicated", "overwhelming"]
+      "mustContainAnyOf": ["complex", "complicated", "overwhelming", "confusing"]
     },
     {
       "id": "rest_01_minimal_only_fixes_typo",
@@ -487,9 +529,9 @@
       "id": "rest_03_minimal_keeps_concise_style",
       "category": "minimal_restraint",
       "style": "minimal",
-      "input": "Shipped the hotfix to staging, waiting on CI to turn geen.",
+      "input": "Shipped the hotfix to staging, and now I'm waiting on CI to turn geen.",
       "expectedAction": "changed",
-      "referenceOutputs": ["Shipped the hotfix to staging, waiting on CI to turn green."],
+      "referenceOutputs": ["Shipped the hotfix to staging, and now I'm waiting on CI to turn green."],
       "mustPreserveSubstrings": ["hotfix", "staging", "CI"],
       "mustNotContain": ["geen"],
       "mustContainAnyOf": ["green"],

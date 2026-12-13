@@ -2,6 +2,44 @@ import AppKit
 import SwiftUI
 import SmallDiffCore
 
+/// Crisp native-accent primary button style that stays vibrant Apple System Blue even inside
+/// a macOS `NonActivatingPanel` (where standard AppKit `.borderedProminent` grays out because the panel is non-key).
+private struct PopoverPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(isEnabled ? 1.0 : 0.65))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1.0) : 0.40))
+            )
+    }
+}
+
+private struct PopoverSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.primary.opacity(isEnabled ? 0.92 : 0.45))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+            )
+    }
+}
+
 struct PreviewPopoverView: View {
     let state: RefineSessionState
     let activeStyle: RefineStyle
@@ -42,11 +80,9 @@ struct PreviewPopoverView: View {
                     HStack(spacing: 8) {
                         Spacer()
                         Button("Cancel", action: onCancel)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(PopoverSecondaryButtonStyle())
                         Button("Send & Remember ↩", action: onApproveConsent)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .buttonStyle(PopoverPrimaryButtonStyle())
                     }
                 }
 
@@ -65,8 +101,7 @@ struct PreviewPopoverView: View {
                     }
                     Spacer()
                     Button("Cancel", action: onCancel)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(PopoverSecondaryButtonStyle())
                 }
                 .padding(.vertical, 8)
 
@@ -104,35 +139,41 @@ struct PreviewPopoverView: View {
                     .padding(.vertical, 4)
 
                     HStack(spacing: 8) {
-                        if activeStyle == .minimal {
+                        if activeStyle == .minimal && !isSelectionStale {
                             Button {
                                 onSwitchStyle(.native)
                             } label: {
-                                Label("Make sound more Native (N)", systemImage: "wand.and.stars")
+                                Label("Try Native Rewrite (N)", systemImage: "wand.and.stars")
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(PopoverSecondaryButtonStyle())
                         }
                         Spacer()
                         Button("Done ↩", action: onCancel)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .buttonStyle(PopoverPrimaryButtonStyle())
                     }
 
                 case .refined(_, let revised, let segments):
                     let editCount = segments.filter { $0.operation != .equal && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
 
-                    ScrollView {
-                        EditorialDiffView(
-                            outcome: outcome,
-                            showDiff: showDiff,
-                            style: activeStyle,
-                            fontSize: 13.5
-                        )
-                        .textSelection(.enabled)
-                        .padding(10)
+                    // Auto-sizes cleanly to full content height up to 240pt without ScrollView clipping,
+                    // then smoothly switches to scrolling for multi-paragraph selections.
+                    let diffBlock = EditorialDiffView(
+                        outcome: outcome,
+                        showDiff: showDiff,
+                        style: activeStyle,
+                        fontSize: 13.5
+                    )
+                    .textSelection(.enabled)
+                    .padding(11)
+
+                    ViewThatFits(in: .vertical) {
+                        diffBlock
+                        ScrollView {
+                            diffBlock
+                        }
+                        .frame(height: 240)
                     }
-                    .frame(minHeight: 50, maxHeight: 210)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(nsColor: .textBackgroundColor).opacity(0.86), in: RoundedRectangle(cornerRadius: 8))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
@@ -146,46 +187,49 @@ struct PreviewPopoverView: View {
                                     .font(.system(size: 11))
                                 Text(showDiff ? "Clean" : "Diff")
                                 Text("D")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
                             }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(PopoverSecondaryButtonStyle())
+                        .fixedSize()
 
-                        if outcome.isFullSentenceRewrite {
-                            Text("Rewrite")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        } else if editCount > 0 {
-                            Text("\(editCount) \(editCount == 1 ? "edit" : "edits")")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
+                        if !isSelectionStale {
+                            if outcome.isFullSentenceRewrite {
+                                Text("Rewrite")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } else if editCount > 0 {
+                                Text("\(editCount) \(editCount == 1 ? "edit" : "edits")")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
 
                         Spacer(minLength: 4)
 
+                        Button("Cancel", action: onCancel)
+                            .buttonStyle(PopoverSecondaryButtonStyle())
+                            .fixedSize()
+
                         if isSelectionStale {
-                            Button(didCopyFallback ? "Copied" : "Copy") {
+                            Button(didCopyFallback ? "Copied" : "Copy Result") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(revised, forType: .string)
                                 didCopyFallback = true
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(PopoverPrimaryButtonStyle())
+                            .fixedSize()
+                        } else {
+                            Button("Replace ↩", action: onReplace)
+                                .buttonStyle(PopoverPrimaryButtonStyle())
+                                .fixedSize()
                         }
-
-                        Button("Cancel", action: onCancel)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                        Button("Replace ↩", action: onReplace)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(isSelectionStale)
                     }
                 }
 
@@ -205,12 +249,10 @@ struct PreviewPopoverView: View {
                 HStack(spacing: 8) {
                     Spacer()
                     Button("Cancel", action: onCancel)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(PopoverSecondaryButtonStyle())
                     if error.isRetryable {
                         Button("Retry", action: onRetry)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .buttonStyle(PopoverPrimaryButtonStyle())
                             .disabled(isSelectionStale)
                     }
                 }
@@ -218,13 +260,17 @@ struct PreviewPopoverView: View {
         }
         .padding(14)
         .frame(width: 392)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8)
         )
         .shadow(color: .black.opacity(0.22), radius: 16, x: 0, y: 6)
         .padding(12)
+        .onChange(of: state) { _, _ in
+            didCopyFallback = false
+        }
     }
 
     private var headerBar: some View {
@@ -233,6 +279,7 @@ struct PreviewPopoverView: View {
             Text("SmallDiff")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .fixedSize()
 
             if !modelLabel.isEmpty {
                 Text(modelLabel)
@@ -242,11 +289,14 @@ struct PreviewPopoverView: View {
                     .background(Color.secondary.opacity(0.13), in: Capsule())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
             Spacer(minLength: 4)
 
             styleSwitchControl
+                .fixedSize()
+                .layoutPriority(1)
 
             Button(action: onCancel) {
                 Image(systemName: "xmark")
@@ -289,7 +339,7 @@ struct PreviewPopoverView: View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(.orange)
-            Text("Selection changed — re-select text to replace.")
+            Text("Selection changed — re-select text or copy result.")
                 .font(.system(size: 11, weight: .medium))
         }
         .padding(.horizontal, 8)

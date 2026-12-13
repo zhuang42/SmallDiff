@@ -38,6 +38,7 @@ final class KeyboardViewController: UIInputViewController {
             nextKeyboardAction: #selector(handleInputModeList(from:with:))
         )
         let host = UIHostingController(rootView: rootView)
+        host.safeAreaRegions = []
         host.view.translatesAutoresizingMaskIntoConstraints = false
         host.view.backgroundColor = .clear
 
