@@ -1,0 +1,114 @@
+name: SmallDiff
+options:
+  bundleIdPrefix: com.smalldiff
+  deploymentTarget:
+    macOS: "15.0"
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+packages:
+  SmallDiffCore:
+    path: ..
+
+targets:
+  SmallDiffMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: SmallDiffMac
+      - path: Shared
+    dependencies:
+      - package: SmallDiffCore
+    settings:
+      base:
+        PRODUCT_NAME: SmallDiff
+        PRODUCT_MODULE_NAME: SmallDiffMac
+        PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.mac
+        INFOPLIST_FILE: SmallDiffMac/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SmallDiffMac/SmallDiffMac.entitlements
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        ENABLE_TESTABILITY: YES
+        COMBINE_HIDPI_IMAGES: YES
+    scheme:
+      testTargets:
+        - SmallDiffMacTests
+
+  SmallDiffMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: SmallDiffMacTests
+    dependencies:
+      - target: SmallDiffMac
+      - package: SmallDiffCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.mac.tests
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        GENERATE_INFOPLIST_FILE: YES
+
+  SmallDiffKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SmallDiffKeyboard
+      - path: Shared
+    dependencies:
+      - package: SmallDiffCore
+    settings:
+      base:
+        PRODUCT_NAME: SmallDiffKeyboard
+        PRODUCT_MODULE_NAME: SmallDiffKeyboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.ios.keyboard
+        INFOPLIST_FILE: SmallDiffKeyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SmallDiffKeyboard/SmallDiffKeyboard.entitlements
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+  SmallDiffiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: SmallDiffiOS
+      - path: Shared
+    dependencies:
+      - package: SmallDiffCore
+      - target: SmallDiffKeyboard
+        embed: true
+    settings:
+      base:
+        PRODUCT_NAME: SmallDiff
+        PRODUCT_MODULE_NAME: SmallDiffiOS
+        PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.ios
+        INFOPLIST_FILE: SmallDiffiOS/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SmallDiffiOS/SmallDiffiOS.entitlements
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_TESTABILITY: YES
+    scheme:
+      testTargets:
+        - SmallDiffiOSTests
+
+  SmallDiffiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SmallDiffiOSTests
+      - path: SmallDiffKeyboard/Core
+    dependencies:
+      - target: SmallDiffiOS
+      - package: SmallDiffCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.ios.tests
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
