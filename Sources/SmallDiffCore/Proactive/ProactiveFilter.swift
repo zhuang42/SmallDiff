@@ -126,11 +126,6 @@ public enum ProactivePrefilter {
             return .skip(reason: "code_syntax")
         }
 
-        let words = trimmed.split(whereSeparator: { $0.isWhitespace })
-        guard words.count >= minWordCount else {
-            return .skip(reason: "too_few_words")
-        }
-
         // Ensure the sentence is predominantly natural English letters (avoid wasting inference on CJK / numeric tables).
         var asciiLetters = 0
         var totalLettersOrDigits = 0
@@ -148,6 +143,11 @@ public enum ProactivePrefilter {
         let ratio = Double(asciiLetters) / Double(totalLettersOrDigits)
         guard ratio >= minEnglishLetterRatio else {
             return .skip(reason: "low_english_ratio")
+        }
+
+        let words = trimmed.split(whereSeparator: { $0.isWhitespace })
+        guard words.count >= minWordCount else {
+            return .skip(reason: "too_few_words")
         }
 
         let hasTerminalPunctuation = endsWithSentencePunctuation(trimmed)

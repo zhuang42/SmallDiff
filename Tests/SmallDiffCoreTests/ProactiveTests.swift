@@ -31,12 +31,16 @@ private final class ProactiveStubClient: RefineServiceClient, @unchecked Sendabl
         try await refine(selectedText: selectedText, style: config.defaultStyle, config: config, apiKey: apiKey)
     }
 
+    private func recordCall(text: String, style: RefineStyle) {
+        lock.withLock {
+            _callCount += 1
+            _sentTexts.append(text)
+            _sentStyles.append(style)
+        }
+    }
+
     func refine(selectedText: String, style: RefineStyle, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
-        lock.lock()
-        _callCount += 1
-        _sentTexts.append(selectedText)
-        _sentStyles.append(style)
-        lock.unlock()
+        recordCall(text: selectedText, style: style)
         if let onRefine {
             return try await onRefine(selectedText, style, config)
         }
@@ -396,10 +400,10 @@ final class ProactiveSuggestionControllerTests: XCTestCase {
 
         // 1. Trivial casing/period nitpick stays silently .idle and is cached so it isn't re-evaluated.
         let (trivialController, trivialClient, _) = makeHarness(config: config) { text, _, _ in
-            let nitpick = "Sounds good to me."
+            let nitpick = "Sounds good to me too."
             return .refined(original: text, revised: nitpick, segments: WordDiffEngine.diff(original: text, revised: nitpick))
         }
-        let chatAnchor = SelectionAnchor(sourceID: "Slack:1", selectedText: "sounds good to me")
+        let chatAnchor = SelectionAnchor(sourceID: "Slack:1", selectedText: "sounds good to me too")
         XCTAssertTrue(trivialController.evaluateCandidate(
             anchor: chatAnchor,
             bundleIdentifier: "com.tinyspeck.slackmacgap",
