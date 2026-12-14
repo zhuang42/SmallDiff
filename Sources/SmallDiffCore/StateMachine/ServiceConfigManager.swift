@@ -54,10 +54,15 @@ public final class ServiceConfigManager: @unchecked Sendable {
     /// Resolves the active Refine API key, seamlessly falling back to the stored Gemini/OpenAI Voice API key
     /// when provider endpoints match so users only ever enter one Google AI Studio API key.
     public func effectiveAPIKey(for config: ServiceConfig? = nil) -> String? {
-        if let direct = readAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
-            return direct
-        }
         let target = config ?? activeConfig
+        if let direct = readAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+            let directMismatch =
+                (target.isGoogleGeminiEndpoint && direct.hasPrefix("sk-")) ||
+                (!target.isGoogleGeminiEndpoint && direct.hasPrefix("AIza"))
+            if !directMismatch {
+                return direct
+            }
+        }
         guard target.provider == .openAICompatible else { return nil }
         guard let voiceKey = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)?
             .trimmingCharacters(in: .whitespacesAndNewlines),

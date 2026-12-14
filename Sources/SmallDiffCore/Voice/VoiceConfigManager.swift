@@ -50,11 +50,17 @@ public final class VoiceConfigManager: @unchecked Sendable {
     /// Refine API key when `reuseRefineAPIKey` is enabled and the Refine endpoint matches the voice provider
     /// (so a single `GEMINI_API_KEY` seamlessly powers both Gemini Live Voice and Gemini 3.8 Flash Refine!).
     public func effectiveAPIKey(fallbackRefineKey: String? = nil) -> String? {
+        let config = activeConfig
         if let dedicated = readDedicatedVoiceAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines),
            !dedicated.isEmpty {
-            return dedicated
+            let dedicatedMismatch =
+                (config.engine.isGoogleGemini && dedicated.hasPrefix("sk-")) ||
+                (!config.engine.isGoogleGemini && dedicated.hasPrefix("AIza"))
+            if !dedicatedMismatch {
+                return dedicated
+            }
         }
-        return resolvedSharedRefineKey(for: activeConfig, fallbackRefineKey: fallbackRefineKey)
+        return resolvedSharedRefineKey(for: config, fallbackRefineKey: fallbackRefineKey)
     }
 
     /// Checks whether a candidate Refine API key is provider-compatible with `voiceConfig`.

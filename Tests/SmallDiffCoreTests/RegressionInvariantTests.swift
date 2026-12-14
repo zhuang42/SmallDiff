@@ -156,15 +156,15 @@ final class RegressionInvariantTests: XCTestCase {
         }
     }
 
-    /// INV-07: Cross-vendor keys must NEVER leak between Google Gemini and OpenAI endpoints.
+    /// INV-07: Cross-vendor keys must NEVER leak between Google Gemini and OpenAI endpoints,
+    /// including when upgrading from an older OpenAI key to a Google Gemini key.
     func testINV07_CrossVendorAPIKeysNeverLeak() throws {
-        let storage = InMemoryConfigStorage()
-        let secrets = InMemorySecretStore()
-        try secrets.saveSecret("sk-openai-only-secret", forAccount: SmallDiffStorageKeys.apiKeyAccount)
-
+        // Case A: OpenAI-only key in Models never leaks to Gemini Voice.
+        let openAIOnlySecrets = InMemorySecretStore()
+        try openAIOnlySecrets.saveSecret("sk-openai-only-secret", forAccount: SmallDiffStorageKeys.apiKeyAccount)
         let voiceManager = VoiceConfigManager(
-            storage: storage,
-            secretStore: secrets,
+            storage: InMemoryConfigStorage(),
+            secretStore: openAIOnlySecrets,
             defaultConfig: .macOSDefault
         )
         XCTAssertEqual(voiceManager.activeConfig.engine, .geminiLive)
@@ -173,16 +173,41 @@ final class RegressionInvariantTests: XCTestCase {
             "INV-07 VIOLATION: OpenAI key must never be sent to Google Gemini Voice"
         )
 
-        try secrets.saveSecret("AIza-gemini-only-secret", forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)
-        let modelManager = ServiceConfigManager(storage: storage, secretStore: secrets, defaultConfig: ServicePreset.openAI.config)
+        // Case B: Gemini-only key in Voice never leaks to OpenAI Models, and seamlessly powers Gemini Models.
+        let geminiOnlySecrets = InMemorySecretStore()
+        try geminiOnlySecrets.saveSecret("AIza-gemini-only-secret", forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)
+        let geminiOnlyModelManager = ServiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: geminiOnlySecrets,
+            defaultConfig: ServicePreset.openAI.config
+        )
         XCTAssertNil(
-            modelManager.effectiveAPIKey(for: ServicePreset.openAI.config),
+            geminiOnlyModelManager.effectiveAPIKey(for: ServicePreset.openAI.config),
             "INV-07 VIOLATION: Google Gemini key must never be sent to OpenAI Models"
         )
         XCTAssertEqual(
-            modelManager.effectiveAPIKey(for: ServicePreset.googleGemini.config),
+            geminiOnlyModelManager.effectiveAPIKey(for: ServicePreset.googleGemini.config),
             "AIza-gemini-only-secret",
             "INV-07: Same-vendor Google Gemini key must seamlessly share across Voice and Models"
+        )
+
+        // Case C: Mixed upgrade (stale OpenAI key in Models + new Gemini key in Voice) routes each key strictly to its own vendor!
+        let mixedSecrets = InMemorySecretStore()
+        try mixedSecrets.saveSecret("sk-openai-legacy-key", forAccount: SmallDiffStorageKeys.apiKeyAccount)
+        try mixedSecrets.saveSecret("AIza-gemini-new-key", forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)
+        let mixedModelManager = ServiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: mixedSecrets,
+            defaultConfig: ServicePreset.googleGemini.config
+        )
+        XCTAssertEqual(
+            mixedModelManager.effectiveAPIKey(for: ServicePreset.googleGemini.config),
+            "AIza-gemini-new-key",
+            "INV-07 VIOLATION: Stale OpenAI key must never shadow Gemini Voice key for Google Gemini endpoint"
+        )
+        XCTAssertEqual(
+            mixedModelManager.effectiveAPIKey(for: ServicePreset.openAI.config),
+            "sk-openai-legacy-key"
         )
     }
 
