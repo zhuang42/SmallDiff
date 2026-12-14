@@ -1,25 +1,55 @@
 import SwiftUI
 import SmallDiffCore
 
+enum SmallDiffiOSTab: Hashable {
+    case sayKey
+    case setup
+    case models
+}
+
 struct ContentView: View {
     let configManager: ServiceConfigManager
+    let voiceConfigManager: VoiceConfigManager
+
+    @State private var selectedTab: SmallDiffiOSTab = .sayKey
+    @State private var autoStartDictationSignal: UUID?
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
+            VoiceDraftView(
+                voiceConfigManager: voiceConfigManager,
+                refineConfigManager: configManager,
+                autoStartSignal: $autoStartDictationSignal
+            )
+            .tabItem {
+                Label("SayKey", systemImage: "waveform")
+            }
+            .tag(SmallDiffiOSTab.sayKey)
+
             KeyboardSetupGuideView()
                 .tabItem {
                     Label("Setup", systemImage: "keyboard")
                 }
+                .tag(SmallDiffiOSTab.setup)
 
-            VoiceDraftView()
-                .tabItem {
-                    Label("SayKey", systemImage: "waveform")
-                }
-
-            IOSSettingsView(configManager: configManager)
-                .tabItem {
-                    Label("Model", systemImage: "slider.horizontal.3")
-                }
+            IOSSettingsView(
+                configManager: configManager,
+                voiceConfigManager: voiceConfigManager
+            )
+            .tabItem {
+                Label("Models", systemImage: "slider.horizontal.3")
+            }
+            .tag(SmallDiffiOSTab.models)
+        }
+        .onOpenURL { url in
+            if VoiceHandoffBridge.isDictateURL(url) {
+                selectedTab = .sayKey
+                autoStartDictationSignal = UUID()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .smallDiffStartDictation)) { _ in
+            selectedTab = .sayKey
+            autoStartDictationSignal = UUID()
         }
     }
 }
@@ -27,6 +57,7 @@ struct ContentView: View {
 @main
 struct SmallDiffiOSApp: App {
     private let configManager: ServiceConfigManager
+    private let voiceConfigManager: VoiceConfigManager
 
     init() {
         let storage = UserDefaultsConfigStorage(suiteName: SmallDiffStorageKeys.sharedAppGroupID)
@@ -37,11 +68,20 @@ struct SmallDiffiOSApp: App {
             defaultConfig: .iOSDefault,
             client: LLMClient()
         )
+        self.voiceConfigManager = VoiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: .iOSDefault,
+            client: CloudVoiceClient()
+        )
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView(configManager: configManager)
+            ContentView(
+                configManager: configManager,
+                voiceConfigManager: voiceConfigManager
+            )
         }
     }
 }

@@ -7,18 +7,43 @@ import SmallDiffCore
 
 struct SmallDiffKeyboardRootView: View {
     let model: KeyboardStateModel
+    let onStartVoiceCapture: () -> Void
     let onAdvanceNextKeyboard: () -> Void
     let nextKeyboardTarget: AnyObject?
     let nextKeyboardAction: Selector?
+
+    init(
+        model: KeyboardStateModel,
+        onStartVoiceCapture: @escaping () -> Void = {},
+        onAdvanceNextKeyboard: @escaping () -> Void,
+        nextKeyboardTarget: AnyObject?,
+        nextKeyboardAction: Selector?
+    ) {
+        self.model = model
+        self.onStartVoiceCapture = onStartVoiceCapture
+        self.onAdvanceNextKeyboard = onAdvanceNextKeyboard
+        self.nextKeyboardTarget = nextKeyboardTarget
+        self.nextKeyboardAction = nextKeyboardAction
+    }
 
     var body: some View {
         VStack(spacing: 6) {
             topActionBar
 
-            if let draft = model.previewDraft {
-                voicePreview(draft.text)
-            } else if model.sessionState.isVisible {
+            if model.sessionState.isVisible {
                 inKeyboardPreviewPanel
+            } else if model.inputMode == .voice || model.previewDraft != nil {
+                VoicePadView(
+                    model: model,
+                    onStartVoiceCapture: onStartVoiceCapture,
+                    onSwitchToQWERTY: { model.setInputMode(.qwerty) },
+                    onCharacter: { model.typeText($0) },
+                    onBackspace: { model.backspace() },
+                    onReturn: { model.typeText("\n") },
+                    onAdvanceNextKeyboard: onAdvanceNextKeyboard,
+                    nextKeyboardTarget: nextKeyboardTarget,
+                    nextKeyboardAction: nextKeyboardAction
+                )
             } else {
                 EnglishQWERTYView(
                     needsInputModeSwitchKey: model.needsInputModeSwitchKey,
@@ -35,36 +60,14 @@ struct SmallDiffKeyboardRootView: View {
         .background(keyboardBackdropColor)
         .task(id: model.availableDraft?.id) {
             guard let draft = model.availableDraft else { return }
-            try? await Task.sleep(for: .seconds(max(0, draft.expires.timeIntervalSinceNow)))
+            let remaining = max(0, draft.expires.timeIntervalSinceNow)
+            guard remaining > 0 else {
+                model.expireDraft(draft.id)
+                return
+            }
+            try? await Task.sleep(for: .seconds(remaining))
             if !Task.isCancelled { model.expireDraft(draft.id) }
         }
-    }
-
-    private func voicePreview(_ text: String) -> some View {
-        VStack(spacing: 8) {
-            ScrollView {
-                Text(verbatim: text)
-                    .font(.system(size: 15))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(SmallDiffTokens.Spacing.wellPadding)
-            }
-            .frame(height: SmallDiffTokens.Keyboard.wellHeight)
-            .background(
-                Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell)
-            )
-            HStack {
-                Button("Cancel", action: model.closeDraft).buttonStyle(.bordered)
-                Spacer()
-                Button("Insert at Cursor") { _ = model.insertDraft() }
-                    .buttonStyle(.borderedProminent)
-            }
-            .controlSize(.small)
-            .frame(height: SmallDiffTokens.Keyboard.footerHeight)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
-        .frame(minHeight: SmallDiffTokens.Keyboard.previewContainerMinHeight)
     }
 
     private var keyboardBackdropColor: Color {
@@ -91,10 +94,7 @@ struct SmallDiffKeyboardRootView: View {
                     .font(.system(size: 13, weight: .semibold))
             }
 
-            if model.previewDraft != nil {
-                Spacer()
-                Label("Voice draft", systemImage: "waveform").font(.caption.weight(.semibold))
-            } else if model.sessionState.isVisible {
+            if model.sessionState.isVisible {
                 Spacer(minLength: 4)
                 styleSwitchControl
                     .opacity(model.sessionState.isLoading ? 0.60 : 1.0)
@@ -110,13 +110,29 @@ struct SmallDiffKeyboardRootView: View {
                         .padding(.vertical, 2)
                         .background(Color.orange.opacity(0.18), in: Capsule())
                         .foregroundStyle(.orange)
-                } else if model.canPreviewDraft && model.currentSelectionAnchor == nil {
-                    Button("Voice draft", systemImage: "waveform", action: model.openDraft)
+                } else if model.inputMode == .qwerty {
+                    // Quick jump back from QWERTY to Voice Pad (or ready voice draft)
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        model.setInputMode(.voice)
+                    } label: {
+                        Label(
+                            model.canPreviewDraft ? "Voice Draft" : "Voice",
+                            systemImage: "waveform"
+                        )
                         .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                } else if model.currentSelectionAnchor == nil {
-                    Text("Select text to refine")
-                        .font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(model.voiceEngineBadge)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }

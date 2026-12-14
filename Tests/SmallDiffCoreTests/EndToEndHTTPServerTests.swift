@@ -13,6 +13,7 @@ final class LoopbackTestHTTPServer: @unchecked Sendable {
         let path: String
         let headers: [String: String]
         let body: String
+        let bodyData: Data
     }
 
     struct Response {
@@ -153,9 +154,9 @@ final class LoopbackTestHTTPServer: @unchecked Sendable {
         guard data.count >= bodyStart + contentLength else {
             return nil
         }
-        let bodyData = data[bodyStart..<(bodyStart + contentLength)]
+        let bodyData = Data(data[bodyStart..<(bodyStart + contentLength)])
         let bodyString = String(data: bodyData, encoding: .utf8) ?? ""
-        return Request(method: method, path: path, headers: headers, body: bodyString)
+        return Request(method: method, path: path, headers: headers, body: bodyString, bodyData: bodyData)
     }
 }
 

@@ -3,6 +3,7 @@ import SmallDiffCore
 
 struct IOSSettingsView: View {
     let configManager: ServiceConfigManager
+    let voiceConfigManager: VoiceConfigManager
 
     @State private var provider: ProviderKind
     @State private var baseURLString: String
@@ -14,9 +15,17 @@ struct IOSSettingsView: View {
     @State private var isTesting = false
     @State private var statusMessage: String?
     @State private var isError = false
+    @State private var activeVoiceConfig: VoiceServiceConfig
 
-    init(configManager: ServiceConfigManager) {
+    init(
+        configManager: ServiceConfigManager,
+        voiceConfigManager: VoiceConfigManager = VoiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: InMemorySecretStore()
+        )
+    ) {
         self.configManager = configManager
+        self.voiceConfigManager = voiceConfigManager
         let active = configManager.activeConfig
         let safeProvider = ProviderKind.networkProviders.contains(active.provider) ? active.provider : .openAICompatible
         _provider = State(initialValue: safeProvider)
@@ -24,11 +33,42 @@ struct IOSSettingsView: View {
         _modelName = State(initialValue: active.modelName)
         _apiKey = State(initialValue: configManager.readAPIKey() ?? "")
         _defaultStyle = State(initialValue: active.defaultStyle)
+        _activeVoiceConfig = State(initialValue: voiceConfigManager.activeConfig)
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        VoiceSettingsView(
+                            voiceConfigManager: voiceConfigManager,
+                            refineConfigManager: configManager
+                        )
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 28)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Cloud Voice & Lexicon")
+                                    .font(.body.weight(.semibold))
+                                let cloudCount = activeVoiceConfig.cloudApprovedKeywords().count
+                                Text("\(activeVoiceConfig.engine.displayName) · \(cloudCount) \(cloudCount == 1 ? "term" : "terms")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("SayKey Voice Input")
+                } footer: {
+                    Text("Configure OpenAI gpt-transcribe, Google Gemini Transcribe 1, or Apple On-Device fallback and your mixed ZH+EN personal lexicon.")
+                }
+
                 Section {
                     Picker("Default Style", selection: $defaultStyle) {
                         ForEach(RefineStyle.allCases) { style in
@@ -40,7 +80,7 @@ struct IOSSettingsView: View {
                         configManager.updateDefaultStyle(newStyle)
                     }
                 } header: {
-                    Text("Refinement Style")
+                    Text("English Refine Style")
                 } footer: {
                     Text("\(defaultStyle.shortDescription) You can also toggle Minimal / Native directly inside the keyboard preview.")
                 }
@@ -161,7 +201,11 @@ struct IOSSettingsView: View {
                     }
                 }
             }
-            .navigationTitle("Model Settings")
+            .navigationTitle("Models")
+            .onAppear {
+                voiceConfigManager.reloadFromStorage()
+                activeVoiceConfig = voiceConfigManager.activeConfig
+            }
         }
     }
 

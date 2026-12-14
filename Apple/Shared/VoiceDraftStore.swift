@@ -7,12 +7,51 @@ struct VoiceDraft: Codable, Equatable {
     let id: UUID
     let text: String
     let created: Date
-    var expires: Date { created.addingTimeInterval(30) }
+    let lifetimeSeconds: TimeInterval
+    let providerLabel: String?
+
+    var expires: Date { created.addingTimeInterval(lifetimeSeconds) }
+
+    init(
+        id: UUID,
+        text: String,
+        created: Date,
+        lifetimeSeconds: TimeInterval = VoiceDraftStore.defaultLifetimeSeconds,
+        providerLabel: String? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.created = created
+        self.lifetimeSeconds = lifetimeSeconds
+        self.providerLabel = providerLabel
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case text
+        case created
+        case lifetimeSeconds
+        case providerLabel
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.text = try container.decode(String.self, forKey: .text)
+        self.created = try container.decode(Date.self, forKey: .created)
+        self.lifetimeSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .lifetimeSeconds)
+            ?? VoiceDraftStore.defaultLifetimeSeconds
+        self.providerLabel = try container.decodeIfPresent(String.self, forKey: .providerLabel)
+    }
 }
 
-/// One short-lived text draft. Never store audio or host context here.
+/// One short-lived text draft shared between the SayKey container app and the SmallDiff keyboard.
+/// Never stores audio or host-app context.
 struct VoiceDraftStore {
+    static let defaultLifetimeSeconds: TimeInterval = 90
+
     private let directory: URL?
+    private let lifetimeSeconds: TimeInterval
     private let now: () -> Date
 
     static var shared: VoiceDraftStore {
@@ -22,8 +61,13 @@ struct VoiceDraftStore {
         return VoiceDraftStore(directory: group?.appendingPathComponent("Library/Caches/SayKey"))
     }
 
-    init(directory: URL?, now: @escaping () -> Date = { Date() }) {
+    init(
+        directory: URL?,
+        lifetimeSeconds: TimeInterval = VoiceDraftStore.defaultLifetimeSeconds,
+        now: @escaping () -> Date = { Date() }
+    ) {
         self.directory = directory
+        self.lifetimeSeconds = max(10, lifetimeSeconds)
         self.now = now
     }
 
@@ -41,11 +85,17 @@ struct VoiceDraftStore {
     }
 
     @discardableResult
-    func publish(_ text: String) throws -> VoiceDraft {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf8.count <= 16384 else { throw Failure.invalid }
+    func publish(_ text: String, providerLabel: String? = nil) throws -> VoiceDraft {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, text.utf8.count <= 16384 else { throw Failure.invalid }
         return try locked { file in
-            let draft = VoiceDraft(id: UUID(), text: text, created: now())
+            let draft = VoiceDraft(
+                id: UUID(),
+                text: text,
+                created: now(),
+                lifetimeSeconds: lifetimeSeconds,
+                providerLabel: providerLabel
+            )
             try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
             return draft
         }

@@ -89,8 +89,10 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         proxy: MockKeyboardDocumentProxy,
         hasFullAccess: Bool,
         config: ServiceConfig = ServiceConfig(provider: .ollama, baseURLString: "http://192.168.1.20:11434", modelName: "llama3.2"),
+        voiceConfig: VoiceServiceConfig = .iOSDefault,
         drafts: VoiceDraftStore = VoiceDraftStore(directory: nil),
-        client: StubKeyboardClient = StubKeyboardClient()
+        client: StubKeyboardClient = StubKeyboardClient(),
+        initialInputMode: KeyboardInputMode? = nil
     ) -> (KeyboardStateModel, StubKeyboardClient) {
         let configManager = ServiceConfigManager(
             storage: InMemoryConfigStorage(),
@@ -98,13 +100,20 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
             defaultConfig: config,
             client: client
         )
+        let voiceConfigManager = VoiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: InMemorySecretStore(),
+            defaultConfig: voiceConfig
+        )
         let model = KeyboardStateModel(
             proxy: proxy,
             configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
             client: client,
             hasFullAccess: hasFullAccess,
             needsInputModeSwitchKey: true,
-            drafts: drafts
+            drafts: drafts,
+            initialInputMode: initialInputMode
         )
         return (model, client)
     }
@@ -114,7 +123,10 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         let proxy = MockKeyboardDocumentProxy(fullText: "Hi ")
         let (model, client) = makeModel(proxy: proxy, hasFullAccess: false)
 
-        // Basic English typing & delete must work without Full Access (Guideline 4.4.1).
+        // Full Access OFF automatically starts in offline QWERTY mode (Guideline 4.4.1).
+        XCTAssertEqual(model.inputMode, .qwerty)
+
+        // Basic English typing & delete must work without Full Access.
         model.typeText("there!")
         XCTAssertEqual(proxy.fullText, "Hi there!")
         model.backspace()
@@ -258,28 +270,98 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
 }
 
 extension SmallDiffiOSEndToEndTests {
-    private func temporaryStore(now: @escaping () -> Date = { Date() }) -> VoiceDraftStore {
+    private func temporaryStore(
+        lifetimeSeconds: TimeInterval = VoiceDraftStore.defaultLifetimeSeconds,
+        now: @escaping () -> Date = { Date() }
+    ) -> VoiceDraftStore {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: path) }
-        return VoiceDraftStore(directory: path, now: now)
+        return VoiceDraftStore(directory: path, lifetimeSeconds: lifetimeSeconds, now: now)
+    }
+
+    func testVoiceFirstDefaultModeToggleQWERTYAndLiveNotificationDraft() throws {
+        let store = temporaryStore()
+        let proxy = MockKeyboardDocumentProxy(fullText: "", selectionRange: NSRange(location: 0, length: 0))
+        let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, drafts: store)
+
+        // Voice-First by default when Full Access is ON!
+        XCTAssertEqual(model.inputMode, .voice)
+        XCTAssertEqual(model.voiceEngineBadge, "GPT · 中英混杂")
+
+        // 1-tap toggle to QWERTY and back
+        model.toggleInputMode()
+        XCTAssertEqual(model.inputMode, .qwerty)
+        model.toggleInputMode()
+        XCTAssertEqual(model.inputMode, .voice)
+
+        // Live Darwin notification auto-surfaces ready bilingual draft in Voice Pad without inserting blindly
+        let text = "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。"
+        try store.publish(text, providerLabel: "GPT · 中英混杂")
+        model.refreshPendingDraftFromNotification()
+        XCTAssertEqual(model.previewDraft?.text, text)
+        XCTAssertEqual(proxy.fullText, "")
+
+        // Discard permanently removes the pending draft
+        model.discardDraft()
+        XCTAssertNil(model.previewDraft)
+        XCTAssertNil(store.pending())
     }
 
     func testDraftRequiresPreviewAndInsertsOnlyOnceWithoutRefining() throws {
         let store = temporaryStore()
         let text = "跟蓝舟说一下，QuickNote 先不要 merge。"
-        try store.publish(text)
+        try store.publish(text, providerLabel: "GPT · 中英混杂")
         let proxy = MockKeyboardDocumentProxy(fullText: "AB", selectionRange: NSRange(location: 1, length: 0))
-        let (model, client) = makeModel(proxy: proxy, hasFullAccess: true, drafts: store)
-        model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
-        XCTAssertFalse(model.insertDraft())
-        model.openDraft()
-        XCTAssertEqual(model.previewDraft?.text, text)
+
+        // In QWERTY mode, explicit openDraft() is required before insertDraft()
+        let (qwertyModel, client) = makeModel(
+            proxy: proxy,
+            hasFullAccess: true,
+            drafts: store,
+            initialInputMode: .qwerty
+        )
+        qwertyModel.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+        XCTAssertNil(qwertyModel.previewDraft)
+        XCTAssertFalse(qwertyModel.insertDraft())
+        qwertyModel.openDraft()
+        XCTAssertEqual(qwertyModel.previewDraft?.text, text)
         XCTAssertEqual(proxy.fullText, "AB")
-        XCTAssertTrue(model.insertDraft())
-        XCTAssertFalse(model.insertDraft())
+        XCTAssertTrue(qwertyModel.insertDraft())
+        XCTAssertFalse(qwertyModel.insertDraft())
         XCTAssertNil(store.pending())
         XCTAssertEqual(proxy.fullText, "A" + text + "B")
         XCTAssertEqual(client.callCount, 0)
+    }
+
+    func testVoicePadAutoSurfacesDraftForOneTapInsertThenInlineRefine() async throws {
+        let store = temporaryStore()
+        let dictated = "I’ll probally miss standup today."
+        try store.publish(dictated, providerLabel: "GPT · 中英混杂")
+        let proxy = MockKeyboardDocumentProxy(fullText: "", selectionRange: NSRange(location: 0, length: 0))
+
+        let client = StubKeyboardClient()
+        client.handler = { text in
+            let revised = "I’ll probably miss standup today."
+            return .refined(original: text, revised: revised, segments: WordDiffEngine.diff(original: text, revised: revised))
+        }
+        let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, drafts: store, client: client)
+
+        // Returning to Voice Pad immediately surfaces the ready preview card for 1-tap insertion
+        model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+        XCTAssertEqual(model.previewDraft?.text, dictated)
+        XCTAssertEqual(proxy.fullText, "", "Never blindly inserts before user taps Insert at Cursor")
+
+        // 1-tap Insert at Cursor
+        XCTAssertTrue(model.insertDraft())
+        XCTAssertEqual(proxy.fullText, dictated)
+
+        // Select the inserted English text -> tap Refine -> Confirm Replace
+        proxy.selectionRange = NSRange(location: 0, length: (dictated as NSString).length)
+        model.syncSelectionFromProxy()
+        model.tapRefine()
+        try await waitUntil { !model.sessionState.isLoading }
+        XCTAssertTrue(model.confirmReplace())
+        XCTAssertEqual(proxy.fullText, "I’ll probably miss standup today.")
     }
 
     func testDraftRejectsSelectionHiddenContextSecureFieldAndMissingAccess() throws {
@@ -311,7 +393,7 @@ extension SmallDiffiOSEndToEndTests {
         let proxy = MockKeyboardDocumentProxy(fullText: "AB")
         let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, drafts: store)
         model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
-        model.openDraft()
+        XCTAssertNotNil(model.previewDraft)
         proxy.documentIdentifier = UUID()
         XCTAssertFalse(model.insertDraft())
         model.openDraft()
@@ -335,6 +417,8 @@ extension SmallDiffiOSEndToEndTests {
         let next = try store.publish("second")
         XCTAssertFalse(store.take(first))
         XCTAssertEqual(store.pending(), next)
+        now.addTimeInterval(60)
+        XCTAssertEqual(store.pending(), next, "90-second TTL should remain valid after 60s")
         now.addTimeInterval(30)
         XCTAssertFalse(store.take(next))
         XCTAssertNil(store.pending())
@@ -349,7 +433,6 @@ extension SmallDiffiOSEndToEndTests {
         let (b, _) = makeModel(proxy: second, hasFullAccess: true, drafts: store)
         for model in [a, b] {
             model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
-            model.openDraft()
             XCTAssertNotNil(model.previewDraft)
         }
         XCTAssertTrue(a.insertDraft())

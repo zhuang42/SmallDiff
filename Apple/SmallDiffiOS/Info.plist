@@ -17,9 +17,20 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.0</string>
+    <string>0.4.0</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>8</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.smalldiff.ios.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>smalldiff</string>
+            </array>
+        </dict>
+    </array>
     <key>AppIdentifierPrefix</key>
     <string>$(AppIdentifierPrefix)</string>
     <key>LSRequiresIPhoneOS</key>
@@ -33,9 +44,9 @@
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
     <key>NSMicrophoneUsageDescription</key>
-    <string>SayKey uses the microphone only when you record a draft in SmallDiff.</string>
+    <string>SayKey uses the microphone only while you actively dictate a Chinese + English voice draft.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>SayKey converts your spoken draft to editable text using on-device speech recognition.</string>
+    <string>SayKey optionally uses Apple Speech for offline on-device dictation when cloud speech is turned off.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>SmallDiff connects to Ollama running on your Mac over your local Wi-Fi network when you test the connection or refine selected text.</string>
     <key>NSAppTransportSecurity</key>

@@ -20,22 +20,6 @@ private struct SnapshotStubClient: RefineServiceClient {
     }
 }
 
-private struct HangingStubClient: RefineServiceClient {
-    func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
-        try await Task.sleep(nanoseconds: 5_000_000_000)
-        return .looksGood
-    }
-
-    func refine(selectedText: String, style: RefineStyle, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
-        try await Task.sleep(nanoseconds: 5_000_000_000)
-        return .looksGood
-    }
-
-    func testConnection(config: ServiceConfig, apiKey: String?) async throws -> ConnectionTestResult {
-        ConnectionTestResult(endpointDescription: "http://192.168.1.10:11434", modelName: config.modelName, locality: .localNetwork, detail: "OK")
-    }
-}
-
 @MainActor
 final class SmallDiffiOSSnapshotTests: XCTestCase {
     private var outputDirectory: URL {
@@ -51,42 +35,170 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             storage: InMemoryConfigStorage(),
             secretStore: InMemorySecretStore(),
             defaultConfig: ServiceConfig(
-                provider: .ollama,
-                baseURLString: "http://192.168.1.10:11434",
-                modelName: "gemma4:e4b",
+                provider: .openAICompatible,
+                baseURLString: "https://api.openai.com/v1",
+                modelName: "gpt-6-luna",
                 defaultStyle: .native
             ),
             client: SnapshotStubClient(outcome: .looksGood)
         )
 
-        // 1 & 2. Companion App — Setup Guide (Light & Dark)
-        try renderiOSSnapshot(
-            KeyboardSetupGuideView(),
-            size: CGSize(width: 393, height: 852),
-            style: .light,
-            fileName: "01_ios_setup_guide_light.png"
+        let voiceConfig = VoiceServiceConfig(
+            engine: .openAITranscribe,
+            baseURLString: "https://api.openai.com/v1",
+            modelName: "gpt-transcribe",
+            transcriptionMode: .smart,
+            simplifiedChinesePreferred: true,
+            reuseRefineAPIKey: true,
+            autoShareToKeyboard: true,
+            lexicon: [
+                VoiceLexiconEntry(canonical: "QuickNote", aliases: ["quick note"], allowCloud: true),
+                VoiceLexiconEntry(canonical: "蓝舟", aliases: [], allowCloud: true),
+                VoiceLexiconEntry(canonical: "SmallDiff", aliases: ["small diff"], allowCloud: true),
+                VoiceLexiconEntry(canonical: "InternalCodename", aliases: [], allowCloud: false)
+            ]
         )
+        let voiceConfigManager = VoiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: InMemorySecretStore(),
+            defaultConfig: voiceConfig
+        )
+        let snapshotDraftStore = VoiceDraftStore(directory: nil)
+
+        // 1. Companion App — Flagship SayKey Cloud Bilingual Voice Tab (Idle, Dark)
         try renderiOSSnapshot(
-            KeyboardSetupGuideView(),
+            VoiceDraftView(
+                voiceConfigManager: voiceConfigManager,
+                refineConfigManager: configManager,
+                store: snapshotDraftStore
+            ),
             size: CGSize(width: 393, height: 852),
             style: .dark,
-            fileName: "02_ios_setup_guide_dark.png"
+            fileName: "01_ios_saykey_voice_idle_dark.png"
         )
 
-        // 3. Companion App — Model Settings with Default Style (Light)
+        // 2. Companion App — SayKey Bilingual ZH+EN Transcript Ready & Shared to Keyboard (Light)
+        let bilingualSample = "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge，等我跑完 SmallDiff 的 CI 测试再发版。"
+        let sampleDraft = VoiceDraft(
+            id: UUID(),
+            text: bilingualSample,
+            created: Date(),
+            lifetimeSeconds: 90,
+            providerLabel: "GPT · 中英混杂"
+        )
         try renderiOSSnapshot(
-            IOSSettingsView(configManager: configManager),
+            VoiceDraftView(
+                voiceConfigManager: voiceConfigManager,
+                refineConfigManager: configManager,
+                store: snapshotDraftStore,
+                initialDraftText: bilingualSample,
+                initialSharedDraft: sampleDraft
+            ),
             size: CGSize(width: 393, height: 852),
             style: .light,
-            fileName: "03_ios_model_settings_light.png"
+            fileName: "02_ios_saykey_voice_result_light.png"
         )
 
-        // 4. Custom Keyboard — Offline English QWERTY (Full Access Off, Light)
-        let snapshotDraftStore = VoiceDraftStore(directory: nil)
+        // 3. Companion App — SayKey Cloud Voice & Personal Lexicon Settings (Light)
+        try renderiOSSnapshot(
+            NavigationStack {
+                VoiceSettingsView(
+                    voiceConfigManager: voiceConfigManager,
+                    refineConfigManager: configManager
+                )
+            },
+            size: CGSize(width: 393, height: 852),
+            style: .light,
+            fileName: "03_ios_voice_settings_light.png"
+        )
+
+        // 4. Companion App — Models Tab (SayKey Voice + English Refine Settings, Light)
+        try renderiOSSnapshot(
+            IOSSettingsView(
+                configManager: configManager,
+                voiceConfigManager: voiceConfigManager
+            ),
+            size: CGSize(width: 393, height: 852),
+            style: .light,
+            fileName: "04_ios_model_settings_light.png"
+        )
+
+        // 5 & 6. Custom Keyboard — Voice-First Pad (Tap to Speak, Dark & Light)
+        let voicePadProxy = MockKeyboardDocumentProxy(fullText: "发给蓝舟：", selectionRange: NSRange(location: 4, length: 0))
+        let voicePadModel = KeyboardStateModel(
+            proxy: voicePadProxy,
+            configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
+            client: SnapshotStubClient(outcome: .looksGood),
+            hasFullAccess: true,
+            needsInputModeSwitchKey: true,
+            drafts: snapshotDraftStore
+        )
+        try renderiOSSnapshot(
+            SmallDiffKeyboardRootView(
+                model: voicePadModel,
+                onAdvanceNextKeyboard: {},
+                nextKeyboardTarget: nil,
+                nextKeyboardAction: nil
+            )
+            .background(Color(uiColor: .secondarySystemBackground)),
+            size: CGSize(width: 393, height: 256),
+            style: .dark,
+            ignoreSafeArea: true,
+            fileName: "05_ios_keyboard_voice_pad_dark.png"
+        )
+        try renderiOSSnapshot(
+            SmallDiffKeyboardRootView(
+                model: voicePadModel,
+                onAdvanceNextKeyboard: {},
+                nextKeyboardTarget: nil,
+                nextKeyboardAction: nil
+            )
+            .background(Color(uiColor: .secondarySystemBackground)),
+            size: CGSize(width: 393, height: 256),
+            style: .light,
+            ignoreSafeArea: true,
+            fileName: "06_ios_keyboard_voice_pad_light.png"
+        )
+
+        // 7. Custom Keyboard — Voice Pad with Ready Mixed ZH+EN Draft + 1-Tap Insert at Cursor (Dark)
+        let tempDraftDir = FileManager.default.temporaryDirectory.appendingPathComponent("saykey-snap-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: tempDraftDir) }
+        let readyDraftStore = VoiceDraftStore(directory: tempDraftDir)
+        try readyDraftStore.publish("跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。", providerLabel: "GPT · 中英混杂")
+        let readyProxy = MockKeyboardDocumentProxy(fullText: "", selectionRange: NSRange(location: 0, length: 0))
+        let readyModel = KeyboardStateModel(
+            proxy: readyProxy,
+            configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
+            client: SnapshotStubClient(outcome: .looksGood),
+            hasFullAccess: true,
+            needsInputModeSwitchKey: true,
+            drafts: readyDraftStore
+        )
+        readyModel.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+        XCTAssertNotNil(readyModel.previewDraft)
+
+        try renderiOSSnapshot(
+            SmallDiffKeyboardRootView(
+                model: readyModel,
+                onAdvanceNextKeyboard: {},
+                nextKeyboardTarget: nil,
+                nextKeyboardAction: nil
+            )
+            .background(Color(uiColor: .secondarySystemBackground)),
+            size: CGSize(width: 393, height: 256),
+            style: .dark,
+            ignoreSafeArea: true,
+            fileName: "07_ios_keyboard_voice_draft_ready_dark.png"
+        )
+
+        // 8. Custom Keyboard — Toggleable Offline English QWERTY (Full Access Off, Light)
         let offlineProxy = MockKeyboardDocumentProxy(fullText: "Draft message", selectionRange: NSRange(location: 13, length: 0))
         let offlineModel = KeyboardStateModel(
             proxy: offlineProxy,
             configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: false,
             needsInputModeSwitchKey: true,
@@ -103,10 +215,10 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 256),
             style: .light,
             ignoreSafeArea: true,
-            fileName: "04_ios_keyboard_qwerty_light.png"
+            fileName: "08_ios_keyboard_qwerty_fallback_light.png"
         )
 
-        // 5. Custom Keyboard — In-Keyboard Minimal Word Diff (Dark)
+        // 9. Custom Keyboard — In-Keyboard Minimal Word Diff (Dark)
         let minimalOrig = "I’ll probally miss standup today."
         let minimalRev = "I’ll probably miss standup today."
         let minimalOutcome: RefineOutcome = .refined(
@@ -132,6 +244,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         let minimalModel = KeyboardStateModel(
             proxy: minimalProxy,
             configManager: minimalConfigManager,
+            voiceConfigManager: voiceConfigManager,
             client: SnapshotStubClient(outcome: minimalOutcome),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
@@ -152,10 +265,10 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 256),
             style: .dark,
             ignoreSafeArea: true,
-            fileName: "05_ios_keyboard_minimal_diff_dark.png"
+            fileName: "09_ios_keyboard_minimal_diff_dark.png"
         )
 
-        // 6. Custom Keyboard — In-Keyboard Native Chinglish Smart Stacked Comparison (Dark)
+        // 10. Custom Keyboard — In-Keyboard Native Rewrite (Dark)
         let nativeOrig = "Please help me review this PR when you are convenient."
         let nativeRev = "Could you take a look at this PR when you get a chance?"
         let nativeOutcome: RefineOutcome = .refined(
@@ -181,6 +294,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         let nativeModel = KeyboardStateModel(
             proxy: nativeProxy,
             configManager: nativeConfigManager,
+            voiceConfigManager: voiceConfigManager,
             client: SnapshotStubClient(outcome: nativeOutcome),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
@@ -200,41 +314,10 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 256),
             style: .dark,
             ignoreSafeArea: true,
-            fileName: "06_ios_keyboard_native_rewrite_dark.png"
+            fileName: "10_ios_keyboard_native_rewrite_dark.png"
         )
 
-        // 7. Custom Keyboard — Loading State (Dark)
-        let loadingProxy = MockKeyboardDocumentProxy(
-            fullText: minimalOrig,
-            selectionRange: NSRange(location: 0, length: (minimalOrig as NSString).length)
-        )
-        let loadingModel = KeyboardStateModel(
-            proxy: loadingProxy,
-            configManager: minimalConfigManager,
-            client: HangingStubClient(),
-            hasFullAccess: true,
-            needsInputModeSwitchKey: true,
-            drafts: snapshotDraftStore
-        )
-        loadingModel.tapRefine()
-        try await waitUntil(label: "loading state") { loadingModel.sessionState.isLoading }
-
-        try renderiOSSnapshot(
-            SmallDiffKeyboardRootView(
-                model: loadingModel,
-                onAdvanceNextKeyboard: {},
-                nextKeyboardTarget: nil,
-                nextKeyboardAction: nil
-            )
-            .background(Color(uiColor: .secondarySystemBackground)),
-            size: CGSize(width: 393, height: 256),
-            style: .dark,
-            ignoreSafeArea: true,
-            fileName: "07_ios_keyboard_loading_dark.png"
-        )
-        loadingModel.cancel()
-
-        // 8. Custom Keyboard — Looks Good + Try Native (Dark)
+        // 11. Custom Keyboard — Looks Good + Try Native (Dark)
         let goodProxy = MockKeyboardDocumentProxy(
             fullText: "I might need another day.",
             selectionRange: NSRange(location: 0, length: 25)
@@ -242,6 +325,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         let goodModel = KeyboardStateModel(
             proxy: goodProxy,
             configManager: minimalConfigManager,
+            voiceConfigManager: voiceConfigManager,
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
@@ -261,7 +345,15 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 256),
             style: .dark,
             ignoreSafeArea: true,
-            fileName: "08_ios_keyboard_looks_good_dark.png"
+            fileName: "11_ios_keyboard_looks_good_dark.png"
+        )
+
+        // 12. Companion App — Updated Setup Guide with Voice-First Keyboard + Action Button (Dark)
+        try renderiOSSnapshot(
+            KeyboardSetupGuideView(),
+            size: CGSize(width: 393, height: 852),
+            style: .dark,
+            fileName: "12_ios_setup_guide_dark.png"
         )
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct KeyboardSetupGuideView: View {
-    @State private var practiceText = "Please help me review this PR when you are convenient.\nI’ll probally miss standup today.\nI might need another day."
+    @State private var practiceText = "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。\nPlease help me review this PR when you are convenient."
 
     var body: some View {
         NavigationStack {
@@ -16,9 +16,9 @@ struct KeyboardSetupGuideView: View {
                             .frame(width: 56, height: 56)
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("SmallDiff Keyboard")
+                            Text("SmallDiff + SayKey")
                                 .font(.headline)
-                            Text("Inline English refinement with Minimal and Native styles inside Notes, Messages, and any app supporting custom keyboards.")
+                            Text("Voice-first Chinese + English mixed keyboard powered by cloud speech models, plus 1-tap inline English refinement.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -26,21 +26,26 @@ struct KeyboardSetupGuideView: View {
                     .padding(.vertical, 4)
                 }
 
-                Section("Enable SmallDiff Keyboard") {
+                Section("Enable Voice-First Keyboard") {
                     stepRow(
                         number: 1,
-                        title: "Add the Keyboard",
+                        title: "Add the SmallDiff Keyboard",
                         detail: "Open Settings → General → Keyboard → Keyboards → Add New Keyboard… → SmallDiff."
                     )
                     stepRow(
                         number: 2,
-                        title: "Allow Full Access (for Refine)",
-                        detail: "Tap SmallDiff in Keyboards and turn on Allow Full Access so the keyboard can reach your configured model. Without Full Access, basic English typing, Delete, and Globe switching still work."
+                        title: "Turn On Allow Full Access",
+                        detail: "Tap SmallDiff in Keyboards and enable Allow Full Access for Cloud Voice handoff and inline Refine. Offline English QWERTY always works even with Full Access off."
                     )
                     stepRow(
                         number: 3,
-                        title: "Select & Refine in Notes or Messages",
-                        detail: "Type with your usual keyboard, select English text, long-press the Globe key to switch to SmallDiff, then tap Refine to preview, inspect Diff, and confirm Replace."
+                        title: "Speak Mixed ZH+EN or Select to Refine",
+                        detail: "Switch to SmallDiff with the Globe key. Tap the big Speak button to dictate Chinese + English together, then tap Insert at Cursor. Select English text anytime to tap Refine."
+                    )
+                    stepRow(
+                        number: 4,
+                        title: "Optional: Bind iPhone Action Button",
+                        detail: "In Settings → Action Button → Shortcut, choose “SayKey Voice” for instant 1-press dictation from any app."
                     )
 
                     Button {
@@ -59,7 +64,7 @@ struct KeyboardSetupGuideView: View {
                 }
 
                 Section("Try It Here") {
-                    Text("Select a sentence below and switch to the SmallDiff keyboard using the Globe key:")
+                    Text("Switch to the SmallDiff keyboard with the Globe key to test Voice Pad or select the English line and tap Refine:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextEditor(text: $practiceText)
@@ -68,13 +73,13 @@ struct KeyboardSetupGuideView: View {
                 }
 
                 Section("Privacy") {
-                    Label("Only selected text is sent after you tap Refine.", systemImage: "hand.raised")
-                    Label("Refine saves no text. Shared SayKey drafts are available locally for 30 seconds.", systemImage: "trash.slash")
-                    Label("Password fields are never processed.", systemImage: "lock.shield")
+                    Label("Audio stays in RAM only and is discarded right after transcription.", systemImage: "memorychip")
+                    Label("Shared SayKey drafts expire locally after 90 seconds and insert only once.", systemImage: "timer")
+                    Label("Only selected text is sent after you tap Refine. Password fields are never processed.", systemImage: "lock.shield")
                 }
                 .font(.footnote)
             }
-            .navigationTitle("SmallDiff")
+            .navigationTitle("Setup")
         }
     }
 

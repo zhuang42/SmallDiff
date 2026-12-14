@@ -5,6 +5,11 @@ import SmallDiffCore
 @testable import SmallDiffiOS
 #endif
 
+enum KeyboardInputMode: Equatable {
+    case voice
+    case qwerty
+}
+
 @MainActor
 @Observable
 final class KeyboardStateModel {
@@ -15,7 +20,9 @@ final class KeyboardStateModel {
     private let proxy: KeyboardDocumentProxy
     private let session: RefineSessionController
     private let configManager: ServiceConfigManager
+    private let voiceConfigManager: VoiceConfigManager
 
+    private(set) var inputMode: KeyboardInputMode
     private(set) var sessionState: RefineSessionState = .idle
     private(set) var activeStyle: RefineStyle = .minimal
     private(set) var currentSelectionAnchor: SelectionAnchor?
@@ -33,21 +40,46 @@ final class KeyboardStateModel {
         configManager.activeConfig.modelName
     }
 
+    var voiceEngineBadge: String {
+        voiceConfigManager.activeConfig.engine.shortBadge
+    }
+
+    var voiceEngineDisplayName: String {
+        voiceConfigManager.activeConfig.engine.displayName
+    }
+
+    var voiceModeSubtitle: String {
+        let cfg = voiceConfigManager.activeConfig
+        if cfg.engine.requiresNetwork {
+            let script = cfg.simplifiedChinesePreferred ? "简体中文 + EN" : "中英混杂"
+            return "\(cfg.engine.displayName) · \(script)"
+        }
+        return "Apple On-Device · Offline"
+    }
+
     init(
         proxy: KeyboardDocumentProxy,
         configManager: ServiceConfigManager,
+        voiceConfigManager: VoiceConfigManager = VoiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: InMemorySecretStore()
+        ),
         client: RefineServiceClient = LLMClient(),
         hasFullAccess: Bool,
         needsInputModeSwitchKey: Bool,
-        drafts: VoiceDraftStore = .shared
+        drafts: VoiceDraftStore = .shared,
+        initialInputMode: KeyboardInputMode? = nil
     ) {
         self.drafts = drafts
         self.proxy = proxy
         self.configManager = configManager
+        self.voiceConfigManager = voiceConfigManager
         self.session = RefineSessionController(client: client, configManager: configManager)
         self.activeStyle = configManager.activeConfig.defaultStyle
         self.hasFullAccess = hasFullAccess
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
+        // Voice-First by default when Full Access is ON; immediately falls back to offline QWERTY when Full Access is OFF.
+        self.inputMode = initialInputMode ?? (hasFullAccess ? .voice : .qwerty)
 
         self.session.onStateChange = { [weak self] newState in
             self?.sessionState = newState
@@ -58,16 +90,48 @@ final class KeyboardStateModel {
         syncSelectionFromProxy()
     }
 
+    func setInputMode(_ mode: KeyboardInputMode) {
+        if mode == .qwerty {
+            closeDraft()
+        }
+        inputMode = mode
+        if mode == .voice {
+            autoSurfaceDraftIfReady()
+        }
+    }
+
+    func toggleInputMode() {
+        setInputMode(inputMode == .voice ? .qwerty : .voice)
+    }
+
     func refreshOnAppear(hasFullAccess: Bool, needsInputModeSwitchKey: Bool) {
+        let accessChanged = self.hasFullAccess != hasFullAccess
         self.hasFullAccess = hasFullAccess
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
+        if accessChanged && !hasFullAccess {
+            inputMode = .qwerty
+        }
         closeDraft()
-        availableDraft = hasFullAccess ? drafts.pending() : nil
         configManager.reloadFromStorage()
+        voiceConfigManager.reloadFromStorage()
         if !sessionState.isVisible {
             activeStyle = configManager.activeConfig.defaultStyle
         }
         syncSelectionFromProxy()
+        availableDraft = hasFullAccess ? drafts.pending() : nil
+        if inputMode == .voice {
+            autoSurfaceDraftIfReady()
+        }
+    }
+
+    /// Called when Darwin notification signals the container app finished a voice transcription.
+    func refreshPendingDraftFromNotification() {
+        guard hasFullAccess else { return }
+        voiceConfigManager.reloadFromStorage()
+        availableDraft = drafts.pending()
+        if inputMode == .voice && previewDraft == nil {
+            autoSurfaceDraftIfReady()
+        }
     }
 
     func syncSelectionFromProxy() {
@@ -94,6 +158,11 @@ final class KeyboardStateModel {
         hasFullAccess && !isSecureField && !sessionState.isVisible && availableDraft != nil
     }
 
+    private func autoSurfaceDraftIfReady() {
+        guard canPreviewDraft, VoiceInsertionTarget(proxy) != nil else { return }
+        openDraft()
+    }
+
     func openDraft() {
         guard canPreviewDraft, let destination = VoiceInsertionTarget(proxy) else { return }
         let current = drafts.pending()
@@ -106,6 +175,16 @@ final class KeyboardStateModel {
     func closeDraft() {
         target = nil
         previewDraft = nil
+    }
+
+    /// Permanently discards the currently previewed or available voice draft.
+    func discardDraft() {
+        let draftToRemove = previewDraft ?? availableDraft
+        closeDraft()
+        if let draftToRemove {
+            _ = drafts.take(draftToRemove)
+        }
+        availableDraft = hasFullAccess ? drafts.pending() : nil
     }
 
     func expireDraft(_ id: UUID) {

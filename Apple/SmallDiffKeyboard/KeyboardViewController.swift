@@ -5,6 +5,7 @@ import SmallDiffCore
 final class KeyboardViewController: UIInputViewController {
     private var model: KeyboardStateModel?
     private var hostingController: UIHostingController<SmallDiffKeyboardRootView>?
+    private var draftDarwinObserver: VoiceDraftDarwinObserver?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -17,20 +18,34 @@ final class KeyboardViewController: UIInputViewController {
             defaultConfig: .iOSDefault,
             client: LLMClient()
         )
+        let voiceConfigManager = VoiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: .iOSDefault,
+            client: CloudVoiceClient()
+        )
         let proxyAdapter = LiveUITextDocumentProxyAdapter { [unowned self] in
             self.textDocumentProxy
         }
         let stateModel = KeyboardStateModel(
             proxy: proxyAdapter,
             configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
             client: LLMClient(),
             hasFullAccess: hasFullAccess,
             needsInputModeSwitchKey: needsInputModeSwitchKey
         )
         self.model = stateModel
 
+        self.draftDarwinObserver = VoiceDraftDarwinObserver { [weak self] in
+            self?.model?.refreshPendingDraftFromNotification()
+        }
+
         let rootView = SmallDiffKeyboardRootView(
             model: stateModel,
+            onStartVoiceCapture: { [weak self] in
+                self?.openContainerForVoiceDictation()
+            },
             onAdvanceNextKeyboard: { [weak self] in
                 self?.advanceToNextInputMode()
             },
@@ -91,5 +106,26 @@ final class KeyboardViewController: UIInputViewController {
         super.textDidChange(textInput)
         model?.closeDraft()
         model?.syncSelectionFromProxy()
+    }
+
+    /// Opens the SmallDiff SayKey container app via `smalldiff://dictate` so the user can record
+    /// bilingual voice audio with live mic access (blocked inside iOS keyboard extensions)
+    /// and immediately return with the transcript ready to insert.
+    private func openContainerForVoiceDictation() {
+        guard hasFullAccess else { return }
+        let url = VoiceHandoffBridge.dictateURL
+        let modernSelector = NSSelectorFromString("openURL:options:completionHandler:")
+        var responder: UIResponder? = self
+        while let current = responder {
+            if current.responds(to: modernSelector) {
+                typealias OpenFunc = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Any?) -> Void
+                let imp = current.method(for: modernSelector)
+                let fn = unsafeBitCast(imp, to: OpenFunc.self)
+                fn(current, modernSelector, url as NSURL, [:], nil)
+                return
+            }
+            responder = current.next
+        }
+        extensionContext?.open(url, completionHandler: nil)
     }
 }
