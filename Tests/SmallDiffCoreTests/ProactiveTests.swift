@@ -473,9 +473,15 @@ final class ProactiveSuggestionControllerTests: XCTestCase {
         XCTAssertEqual(cancelController.state, .idle, "Late response after user resumed typing must never appear")
 
         // 2. Ignored chip auto-fades cleanly without requiring explicit dismissal.
-        let (fadeController, _, _) = makeHarness(config: config, autoFadeSeconds: 0.06) { text, _, _ in
+        let (fadeController, _, _) = makeHarness(config: config, autoFadeSeconds: 0.35) { text, _, _ in
             let rev = "I'll probably miss standup today."
             return .refined(original: text, revised: rev, segments: WordDiffEngine.diff(original: text, revised: rev))
+        }
+        var didBecomeVisible = false
+        fadeController.onStateChange = { newState in
+            if newState.isVisible {
+                didBecomeVisible = true
+            }
         }
         XCTAssertTrue(fadeController.evaluateCandidate(
             anchor: anchor,
@@ -484,7 +490,7 @@ final class ProactiveSuggestionControllerTests: XCTestCase {
             isLowPowerMode: false,
             elapsedIdleMs: 1_000
         ))
-        try await waitUntil { fadeController.state.isVisible }
+        try await waitUntil { didBecomeVisible }
         try await waitUntil { !fadeController.state.isVisible }
         XCTAssertEqual(fadeController.state, .idle)
     }
