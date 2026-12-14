@@ -46,24 +46,22 @@ struct ProactiveChipView: View {
         .padding(.leading, 11)
         .padding(.trailing, 8)
         .padding(.vertical, 6)
-        .background(
-            Capsule()
-                .fill(.regularMaterial)
-                .overlay(
-                    Capsule()
-                        .fill(Color.accentColor.opacity(isHovering ? 0.14 : 0.05))
-                )
-        )
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
+        .background {
+            ZStack {
+                Capsule(style: .circular)
+                    .fill(.regularMaterial)
+                Capsule(style: .circular)
+                    .fill(Color.accentColor.opacity(isHovering ? 0.14 : 0.06))
+            }
+        }
+        .overlay {
+            Capsule(style: .circular)
                 .strokeBorder(
-                    isHovering ? Color.accentColor.opacity(0.55) : Color.accentColor.opacity(0.28),
-                    lineWidth: 0.9
+                    isHovering ? Color.accentColor.opacity(0.55) : Color.accentColor.opacity(0.32),
+                    lineWidth: 1
                 )
-        )
-        .compositingGroup()
-        .shadow(color: .black.opacity(isHovering ? 0.24 : 0.16), radius: 8, x: 0, y: 3)
+        }
+        .shadow(color: .black.opacity(isHovering ? 0.22 : 0.14), radius: 8, x: 0, y: 3)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovering = hovering

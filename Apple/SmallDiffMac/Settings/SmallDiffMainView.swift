@@ -114,18 +114,19 @@ struct SmallDiffMainView: View {
 
     private var statusTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: SmallDiffTokens.Spacing.sectionGap) {
+            VStack(alignment: .leading, spacing: 10) {
                 accessibilitySection
                 activeEngineRow
                 preferencesGroup
                 footerHint
             }
-            .padding(SmallDiffTokens.Spacing.pagePadding)
+            .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
+            .padding(.vertical, 12)
         }
     }
 
     private var accessibilitySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: accessibilityIcon)
                     .font(.system(size: 18, weight: .medium))
@@ -205,7 +206,7 @@ struct SmallDiffMainView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .padding(12)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -300,7 +301,7 @@ struct SmallDiffMainView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .padding(12)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)

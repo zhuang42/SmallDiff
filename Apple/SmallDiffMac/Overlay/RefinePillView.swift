@@ -14,24 +14,22 @@ struct RefinePillView: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(.regularMaterial)
-                    .overlay(
-                        Capsule()
-                            .fill(Color.accentColor.opacity(isHovering ? 0.14 : 0.0))
-                    )
-            )
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
+            .background {
+                ZStack {
+                    Capsule(style: .circular)
+                        .fill(.regularMaterial)
+                    Capsule(style: .circular)
+                        .fill(Color.accentColor.opacity(isHovering ? 0.14 : 0.0))
+                }
+            }
+            .overlay {
+                Capsule(style: .circular)
                     .strokeBorder(
-                        isHovering ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.16),
-                        lineWidth: 0.85
+                        isHovering ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.18),
+                        lineWidth: 1
                     )
-            )
-            .compositingGroup()
-            .shadow(color: .black.opacity(isHovering ? 0.24 : 0.16), radius: 7, x: 0, y: 2)
+            }
+            .shadow(color: .black.opacity(isHovering ? 0.22 : 0.14), radius: 7, x: 0, y: 2)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
