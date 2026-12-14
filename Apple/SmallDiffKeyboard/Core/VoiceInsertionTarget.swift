@@ -14,7 +14,7 @@ struct VoiceInsertionTarget: Equatable {
         let left = proxy.documentContextBeforeInput
         let right = proxy.documentContextAfterInput
         guard left != nil || right != nil else { return nil }
-        before = left.map { SelectionAnchor.localDigest($0) }
-        after = right.map { SelectionAnchor.localDigest($0) }
+        before = SelectionAnchor.localDigest(left)
+        after = SelectionAnchor.localDigest(right)
     }
 }
