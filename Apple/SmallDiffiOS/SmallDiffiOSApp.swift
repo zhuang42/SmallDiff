@@ -11,6 +11,11 @@ struct ContentView: View {
                     Label("Setup", systemImage: "keyboard")
                 }
 
+            VoiceDraftView()
+                .tabItem {
+                    Label("SayKey", systemImage: "waveform")
+                }
+
             IOSSettingsView(configManager: configManager)
                 .tabItem {
                     Label("Model", systemImage: "slider.horizontal.3")

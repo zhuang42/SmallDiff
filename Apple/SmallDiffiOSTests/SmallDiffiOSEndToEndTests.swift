@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import SmallDiffCore
+@testable import SmallDiffiOS
 
 @MainActor
 final class MockKeyboardDocumentProxy: KeyboardDocumentProxy {
@@ -8,6 +9,7 @@ final class MockKeyboardDocumentProxy: KeyboardDocumentProxy {
     var fullText: String
     var selectionRange: NSRange?
     var isSecureTextEntryField: Bool = false
+    var hidesContext = false
 
     init(documentIdentifier: UUID = UUID(), fullText: String = "", selectionRange: NSRange? = nil) {
         self.documentIdentifier = documentIdentifier
@@ -25,12 +27,14 @@ final class MockKeyboardDocumentProxy: KeyboardDocumentProxy {
     }
 
     var documentContextBeforeInput: String? {
+        if hidesContext { return nil }
         let loc = selectionRange?.location ?? (fullText as NSString).length
         guard loc > 0, loc <= (fullText as NSString).length else { return "" }
         return (fullText as NSString).substring(to: loc)
     }
 
     var documentContextAfterInput: String? {
+        if hidesContext { return nil }
         let end = selectionRange.map { NSMaxRange($0) } ?? (fullText as NSString).length
         guard end >= 0, end <= (fullText as NSString).length else { return "" }
         return (fullText as NSString).substring(from: end)
@@ -85,6 +89,7 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         proxy: MockKeyboardDocumentProxy,
         hasFullAccess: Bool,
         config: ServiceConfig = ServiceConfig(provider: .ollama, baseURLString: "http://192.168.1.20:11434", modelName: "llama3.2"),
+        drafts: VoiceDraftStore = VoiceDraftStore(directory: nil),
         client: StubKeyboardClient = StubKeyboardClient()
     ) -> (KeyboardStateModel, StubKeyboardClient) {
         let configManager = ServiceConfigManager(
@@ -98,7 +103,8 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
             configManager: configManager,
             client: client,
             hasFullAccess: hasFullAccess,
-            needsInputModeSwitchKey: true
+            needsInputModeSwitchKey: true,
+            drafts: drafts
         )
         return (model, client)
     }
@@ -248,5 +254,107 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("Timed out waiting for async keyboard state")
+    }
+}
+
+extension SmallDiffiOSEndToEndTests {
+    private func temporaryStore(now: @escaping () -> Date = { Date() }) -> VoiceDraftStore {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: path) }
+        return VoiceDraftStore(directory: path, now: now)
+    }
+
+    func testDraftRequiresPreviewAndInsertsOnlyOnceWithoutRefining() throws {
+        let store = temporaryStore()
+        let text = "跟蓝舟说一下，QuickNote 先不要 merge。"
+        try store.publish(text)
+        let proxy = MockKeyboardDocumentProxy(fullText: "AB", selectionRange: NSRange(location: 1, length: 0))
+        let (model, client) = makeModel(proxy: proxy, hasFullAccess: true, drafts: store)
+        model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+        XCTAssertFalse(model.insertDraft())
+        model.openDraft()
+        XCTAssertEqual(model.previewDraft?.text, text)
+        XCTAssertEqual(proxy.fullText, "AB")
+        XCTAssertTrue(model.insertDraft())
+        XCTAssertFalse(model.insertDraft())
+        XCTAssertNil(store.pending())
+        XCTAssertEqual(proxy.fullText, "A" + text + "B")
+        XCTAssertEqual(client.callCount, 0)
+    }
+
+    func testDraftRejectsSelectionHiddenContextSecureFieldAndMissingAccess() throws {
+        let store = temporaryStore()
+        let draft = try store.publish("Hello")
+        let proxy = MockKeyboardDocumentProxy(fullText: "  ")
+        let (model, _) = makeModel(proxy: proxy, hasFullAccess: false, drafts: store)
+        model.refreshOnAppear(hasFullAccess: false, needsInputModeSwitchKey: true)
+        XCTAssertNil(model.availableDraft)
+        model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+        proxy.selectionRange = NSRange(location: 0, length: 1)
+        model.openDraft()
+        XCTAssertNil(model.previewDraft)
+        proxy.selectionRange = nil
+        proxy.hidesContext = true
+        model.openDraft()
+        XCTAssertNil(model.previewDraft)
+        proxy.hidesContext = false
+        model.openDraft()
+        proxy.isSecureTextEntryField = true
+        XCTAssertFalse(model.insertDraft())
+        XCTAssertEqual(store.pending(), draft)
+        XCTAssertEqual(proxy.fullText, "  ")
+    }
+
+    func testDraftRejectsChangedTargetCancellationAndKeyboardSwitch() throws {
+        let store = temporaryStore()
+        try store.publish("Hello")
+        let proxy = MockKeyboardDocumentProxy(fullText: "AB")
+        let (model, _) = makeModel(proxy: proxy, hasFullAccess: true, drafts: store)
+        model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+        model.openDraft()
+        proxy.documentIdentifier = UUID()
+        XCTAssertFalse(model.insertDraft())
+        model.openDraft()
+        proxy.selectionRange = NSRange(location: 1, length: 0)
+        XCTAssertFalse(model.insertDraft())
+        model.openDraft()
+        model.closeDraft()
+        XCTAssertFalse(model.insertDraft())
+        model.openDraft()
+        model.handleKeyboardDismissed()
+        XCTAssertFalse(model.insertDraft())
+        XCTAssertEqual(proxy.fullText, "AB")
+    }
+
+    func testDraftExpiryAndReplacementPreserveNewerDraft() throws {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = temporaryStore { now }
+        XCTAssertThrowsError(try store.publish("  "))
+        XCTAssertThrowsError(try VoiceDraftStore(directory: nil).publish("x"))
+        let first = try store.publish("first")
+        let next = try store.publish("second")
+        XCTAssertFalse(store.take(first))
+        XCTAssertEqual(store.pending(), next)
+        now.addTimeInterval(30)
+        XCTAssertFalse(store.take(next))
+        XCTAssertNil(store.pending())
+    }
+
+    func testTwoKeyboardsCannotConsumeSameDraft() throws {
+        let store = temporaryStore()
+        try store.publish("hello")
+        let first = MockKeyboardDocumentProxy()
+        let second = MockKeyboardDocumentProxy()
+        let (a, _) = makeModel(proxy: first, hasFullAccess: true, drafts: store)
+        let (b, _) = makeModel(proxy: second, hasFullAccess: true, drafts: store)
+        for model in [a, b] {
+            model.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
+            model.openDraft()
+            XCTAssertNotNil(model.previewDraft)
+        }
+        XCTAssertTrue(a.insertDraft())
+        XCTAssertFalse(b.insertDraft())
+        XCTAssertEqual(first.fullText, "hello")
+        XCTAssertEqual(second.fullText, "")
     }
 }

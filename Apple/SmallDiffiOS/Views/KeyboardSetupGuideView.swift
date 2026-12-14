@@ -69,7 +69,7 @@ struct KeyboardSetupGuideView: View {
 
                 Section("Privacy") {
                     Label("Only selected text is sent after you tap Refine.", systemImage: "hand.raised")
-                    Label("SmallDiff never saves original or refined text.", systemImage: "trash.slash")
+                    Label("Refine saves no text. Shared SayKey drafts are available locally for 30 seconds.", systemImage: "trash.slash")
                     Label("Password fields are never processed.", systemImage: "lock.shield")
                 }
                 .font(.footnote)

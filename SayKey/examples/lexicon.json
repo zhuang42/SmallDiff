@@ -1,0 +1,21 @@
+[
+  {
+    "canonical": "QuickNote",
+    "aliases": [
+      "quick note"
+    ],
+    "scope": "project:demo",
+    "source": "user_confirmed",
+    "allow_cloud": false
+  },
+  {
+    "canonical": "蓝舟",
+    "aliases": [
+      "lán zhōu"
+    ],
+    "scope": "thread:demo-1",
+    "source": "visible_participant",
+    "allow_cloud": false,
+    "expires": "end_of_turn"
+  }
+]

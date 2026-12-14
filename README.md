@@ -2,6 +2,12 @@
 
 Inline English refinement for **macOS (14+)** and **iOS (18+)** — select text in your original app, preview the minimal edit or word-level diff, and confirm to replace in-place while preserving your tone and meaning.
 
+## SayKey for iPhone
+
+Open the **SayKey** tab to dictate on device in English or Mandarin, review the transcript and share a 30-second text draft with the existing SmallDiff keyboard. Tap **Voice draft → Insert at Cursor** to insert once. Select English text and use **Refine** separately. The keyboard needs Allow Full Access for one-time insertion. Manual Copy remains available.
+
+[Setup, limits and device tests](docs/SayKey-iOS.md) · [SayKey design and offline evaluation](SayKey/README.md)
+
 ## Architecture (Monorepo)
 
 - **`Sources/SmallDiffCore`**: Pure Swift shared core (prompt builder, structured JSON response parser, lossless word-level diff engine, Ollama & OpenAI-compatible HTTP client with model discovery, external endpoint trust/consent classifier, single-flight/cancellable session state machine, atomic config manager).

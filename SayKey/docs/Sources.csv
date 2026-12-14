@@ -1,0 +1,53 @@
+﻿编号,类型,资料,支持的结论与限制,URL,查阅日期
+01,论文,He 等，Interspeech 2026,带 15 个干扰词的 ASRU2019 实验，MER 及相对降幅。架构与公开 API 不同,https://www.isca-archive.org/interspeech_2026/he26c_interspeech.html,2026-12-13
+02,论文,Zhang 等，Interspeech 2021,中英混说纠错引入声学证据，研究基于专用训练系统,https://www.isca-archive.org/interspeech_2021/zhang21d_interspeech.html,2026-12-13
+03,论文,Harding 等，Interspeech 2023,强化生僻词可能伤害普通词，选择性偏置的动机,https://www.isca-archive.org/interspeech_2023/harding23_interspeech.html,2026-12-13
+04,研究,Google Research · Parallel rescoring,对完整音频和初步候选重新评分，区分重打分与重新调用 API,https://research.google/pubs/parallel-rescoring-with-transformer-for-streaming-on-device-speech-recognition/,2026-12-13
+05,预印本摘要,Phonetic retrieval，2024,通过语音相似性检索上下文，作为别名召回的设计参考,https://arxiv.org/abs/2409.15353,2026-12-13
+06,第三方评测,Artificial Analysis · STT Methodology,汇总权重与归一化规则，无法验证项目名大小写,https://artificialanalysis.ai/methodology/speech-to-text,2026-12-13
+07,研究综述,Code-Switching in Automatic Speech Recognition,中英混合错误率按汉字和英文词计量的依据,https://www.mdpi.com/2076-3417/12/19/9541,2026-12-13
+08,产品文档,Wispr Flow · Context Awareness,可见对话、文件名、选区和截图配置，未独立审计数据流,https://docs.wisprflow.ai/articles/4678293671-Context-Awareness,2026-12-13
+09,产品文档,Aqua Voice · Deep Context,默认关闭，屏幕上下文与数据保留是不同设置,https://aquavoice.com/guide/deep-context,2026-12-13
+10,产品文档,ChatGPT · Dictation FAQ,录音转写及发送前编辑，未确认内部识别结构,https://help.openai.com/en/articles/12168547-voice-dictation-faq,2026-12-13
+11,产品文档,Google Gboard · Rambler,语音整理、自我修正和编辑的交互参照,https://support.google.com/gboard/answer/17468539?hl=en,2026-12-13
+12,产品文档,Raycast · Dictation,键盘内录音及退回主应用的限制,https://manual.raycast.com/ai/dictation,2026-12-13
+13,产品文档,Wispr Flow · iOS microphone,键盘内录音条件、会话结束与麦克风指示,https://docs.wisprflow.ai/articles/3634682593-why-the-orange-dot-or-mic-indicator-stays-on-after-dictating-ios,2026-12-13
+14,历史文档,Apple · Custom Keyboard Archive,安全输入、宿主拒绝、麦克风限制的历史背景,https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html,2026-12-13
+15,平台文档,Apple · Open Access,开放访问与隐私边界，不能单凭此文承诺录音能力,https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard,2026-12-13
+16,平台文档,Apple · Text interactions,输入代理、邻文可选、插入文本,https://developer.apple.com/documentation/uikit/handling-text-interactions-in-custom-keyboards,2026-12-13
+17,审核指南,Apple · App Review Guidelines,2.5.4、2.5.14、4.4.1、5.1.2(i) 的产品约束。实际审核结论未知,https://developer.apple.com/app-store/review/guidelines/,2026-12-13
+18,社区原型,stephancill · ios-keyboard-dictation,WebKit 方案提供可行性线索，未在目标 iPhone 复现,https://github.com/stephancill/ios-keyboard-dictation,2026-12-13
+19,平台文档,Apple · Accessibility attributes,Mac 焦点与选区读取，控件支持程度待测,https://developer.apple.com/documentation/applicationservices/carbon_accessibility/attributes,2026-12-13
+20,平台文档,Apple · SCContentFilter,选定窗口捕获能力,https://developer.apple.com/documentation/screencapturekit/sccontentfilter,2026-12-13
+21,平台文档,Apple · VNRecognizeTextRequest,本地 OCR 的候选组件,https://developer.apple.com/documentation/vision/vnrecognizetextrequest,2026-12-13
+22,平台文档,Apple · DictationTranscriber,端侧识别及支持语言的限制,https://developer.apple.com/documentation/speech/dictationtranscriber,2026-12-13
+23,平台文档,Apple · contextualStrings,短语选择与 100 条建议，特指 DictationTranscriber,https://developer.apple.com/documentation/speech/analysiscontext/contextualstrings,2026-12-13
+24,接口文档,Google · Gemini Transcribe 1,功能表、混语、词表、两种时间粒度、SMART 约束,https://docs.cloud.google.com/gemini/platform/models/gemini/transcribe-1,2026-12-13
+25,官方发布,Google · 2026-12-10,发布日期与产品系列，厂商基准不作为选型结论,https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/,2026-12-13
+26,官方价格,Gemini Developer API · Pricing,音频和文本混合估算，按 token 计费,https://aistudio.google.com/docs/pricing#gemini-transcribe-1,2026-12-13
+27,服务条款,Gemini Developer API · Terms,计费项目身份、数据使用和临时日志，仅适用对应服务,https://aistudio.google.com/docs/terms#paid-services,2026-12-13
+28,接口文档,OpenAI · Realtime transcription,实时参数、置信度限制、gpt-transcribe 同会话沿用历史,https://developers.openai.com/api/docs/guides/realtime-transcription,2026-12-13
+29,接口文档,OpenAI · File transcription,prompt、keywords、languages 的使用,https://developers.openai.com/api/docs/guides/speech-to-text,2026-12-13
+30,官方价格,OpenAI · GPT-Transcribe,录音转写每分钟单价,https://developers.openai.com/api/docs/models/gpt-transcribe,2026-12-13
+31,官方价格,OpenAI · GPT-Live-Transcribe,实时转写每分钟单价,https://developers.openai.com/api/docs/models/gpt-live-transcribe,2026-12-13
+32,平台文档,OpenAI · Data controls,不同 API 路径的默认滥用监测日志与应用状态,https://developers.openai.com/api/docs/guides/your-data,2026-12-13
+33,接口文档,Google Cloud · Chirp 3,忽略数值 boost，过长词表增加误识风险,https://docs.cloud.google.com/speech-to-text/docs/models/chirp-3,2026-12-13
+34,官方价格,Google Cloud · Speech-to-Text,标准档按秒进位，价格不同于 Gemini,https://cloud.google.com/speech-to-text/pricing,2026-12-13
+35,接口文档,Deepgram · Keyterm prompting,Nova-3 流式热词更新和列表替换语义,https://developers.deepgram.com/docs/keyterm,2026-12-13
+36,接口文档,Deepgram · Language prompting,多语模式与普通话、英语提示,https://developers.deepgram.com/docs/nova-3-language-prompting,2026-12-13
+37,接口文档,Soniox · Context,场景、参考文本和术语分开传递,https://docs.soniox.com/stt/concepts/context,2026-12-13
+38,开源仓库,Argmax · WhisperKit,Swift 本地框架、MIT 和第三方声明,https://github.com/argmaxinc/argmax-oss-swift,2026-12-13
+39,开源仓库,QwenLM · Qwen3-ASR,多语识别及模型规格、仓库许可,https://github.com/QwenLM/Qwen3-ASR,2026-12-13
+40,源码,Qwen3-ASR · Python inference,context 参数，不能推定 Swift 移植版有相同能力,https://github.com/QwenLM/Qwen3-ASR/blob/main/qwen_asr/inference/qwen3_asr.py,2026-12-13
+41,社区移植,ontypehq · mlx-swift-asr,Mac 本地 Swift 候选，作者性能未在本机复测,https://github.com/ontypehq/mlx-swift-asr,2026-12-13
+42,示例,FunASR · 两遍服务,热词、在线及离线两遍流程,https://github.com/modelscope/FunASR/blob/main/runtime/docs/SDK_tutorial_online_zh.md,2026-12-13
+43,开源仓库,FunASR · 模型许可,代码与模型分开核对,https://github.com/modelscope/FunASR,2026-12-13
+44,产品文档,VoiceInk · Context Awareness,选区、剪贴板与屏幕上下文，依赖对应增强模式,https://tryvoiceink.com/docs/context-awareness,2026-12-13
+45,许可文本,VoiceInk · LICENSE,GPL 条款，分发前复核目标版本,https://github.com/Beingpax/VoiceInk/blob/main/LICENSE,2026-12-13
+46,开源仓库,Dictus · iOS,本地键盘与 WhisperKit 的架构参考,https://github.com/getdictus/dictus-ios,2026-12-13
+47,开源仓库,MyVoiceTyping,中文词典和本地纠错，区分现有功能与计划,https://github.com/botaruibo/MyVoiceTyping,2026-12-13
+48,开源仓库,platx-ai · Talk,自动从编辑学习的参考，未审计实现,https://github.com/platx-ai/Talk,2026-12-13
+49,平台文档,Apple · App Shortcuts,主应用的快捷触发入口,https://developer.apple.com/documentation/appintents/app-shortcuts,2026-12-13
+50,接口文档,OpenAI · Transcription overview,实时与录后模型选择及旧模型退役说明,https://developers.openai.com/api/docs/guides/transcription,2026-12-13
+51,更新记录,Raycast · iOS Changelog,键盘内听写的版本记录,https://www.raycast.com/changelog/ios,2026-12-13
+52,平台文档,Cloud Speech-to-Text · Languages,按区域核对 cmn-Hans-CN 和模型适配能力,https://docs.cloud.google.com/speech-to-text/docs/speech-to-text-supported-languages,2026-12-13

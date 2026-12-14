@@ -15,7 +15,9 @@ struct SmallDiffKeyboardRootView: View {
         VStack(spacing: 6) {
             topActionBar
 
-            if model.sessionState.isVisible {
+            if let draft = model.previewDraft {
+                voicePreview(draft.text)
+            } else if model.sessionState.isVisible {
                 inKeyboardPreviewPanel
             } else {
                 EnglishQWERTYView(
@@ -31,6 +33,38 @@ struct SmallDiffKeyboardRootView: View {
         }
         .padding(.top, 6)
         .background(keyboardBackdropColor)
+        .task(id: model.availableDraft?.id) {
+            guard let draft = model.availableDraft else { return }
+            try? await Task.sleep(for: .seconds(max(0, draft.expires.timeIntervalSinceNow)))
+            if !Task.isCancelled { model.expireDraft(draft.id) }
+        }
+    }
+
+    private func voicePreview(_ text: String) -> some View {
+        VStack(spacing: 8) {
+            ScrollView {
+                Text(verbatim: text)
+                    .font(.system(size: 15))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(SmallDiffTokens.Spacing.wellPadding)
+            }
+            .frame(height: SmallDiffTokens.Keyboard.wellHeight)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell)
+            )
+            HStack {
+                Button("Cancel", action: model.closeDraft).buttonStyle(.bordered)
+                Spacer()
+                Button("Insert at Cursor") { _ = model.insertDraft() }
+                    .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.small)
+            .frame(height: SmallDiffTokens.Keyboard.footerHeight)
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .frame(minHeight: SmallDiffTokens.Keyboard.previewContainerMinHeight)
     }
 
     private var keyboardBackdropColor: Color {
@@ -57,7 +91,10 @@ struct SmallDiffKeyboardRootView: View {
                     .font(.system(size: 13, weight: .semibold))
             }
 
-            if model.sessionState.isVisible {
+            if model.previewDraft != nil {
+                Spacer()
+                Label("Voice draft", systemImage: "waveform").font(.caption.weight(.semibold))
+            } else if model.sessionState.isVisible {
                 Spacer(minLength: 4)
                 styleSwitchControl
                     .opacity(model.sessionState.isLoading ? 0.60 : 1.0)
@@ -73,6 +110,10 @@ struct SmallDiffKeyboardRootView: View {
                         .padding(.vertical, 2)
                         .background(Color.orange.opacity(0.18), in: Capsule())
                         .foregroundStyle(.orange)
+                } else if model.canPreviewDraft && model.currentSelectionAnchor == nil {
+                    Button("Voice draft", systemImage: "waveform", action: model.openDraft)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
                 } else if model.currentSelectionAnchor == nil {
                     Text("Select text to refine")
                         .font(.caption)
@@ -182,7 +223,7 @@ struct SmallDiffKeyboardRootView: View {
                             Color.primary.opacity(0.06),
                             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
                         )
-                    Text("Only your selected text is sent. SmallDiff never stores text.")
+                    Text("Only your selected text is sent. Refine does not save your selection.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

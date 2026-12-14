@@ -71,21 +71,25 @@ final class KeyboardViewController: UIInputViewController {
 
     override func selectionWillChange(_ textInput: UITextInput?) {
         super.selectionWillChange(textInput)
+        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
+        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
     override func textWillChange(_ textInput: UITextInput?) {
         super.textWillChange(textInput)
+        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 }

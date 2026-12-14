@@ -32,6 +32,10 @@
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>SayKey uses the microphone only when you record a draft in SmallDiff.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>SayKey converts your spoken draft to editable text using on-device speech recognition.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>SmallDiff connects to Ollama running on your Mac over your local Wi-Fi network when you test the connection or refine selected text.</string>
     <key>NSAppTransportSecurity</key>

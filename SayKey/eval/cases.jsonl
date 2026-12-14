@@ -1,0 +1,48 @@
+{"id": "01", "reference": "跟蓝舟说一下，QuickNote 先不要 merge。", "context": ["蓝舟", "星桥", "QuickNote"], "terms": ["蓝舟", "QuickNote"], "avoid": ["星桥"], "protect": ["不要"]}
+{"id": "02", "reference": "跟他说一下明天再聊。", "context": ["蓝舟", "QuickNote"], "avoid": ["蓝舟", "QuickNote"]}
+{"id": "03", "reference": "蓝舟，文档发你了。", "context": ["蓝舟"], "terms": ["蓝舟"], "avoid": ["兰舟"], "same_audio": "name"}
+{"id": "04", "reference": "兰舟，文档发你了。", "context": ["兰舟"], "terms": ["兰舟"], "avoid": ["蓝舟"], "same_audio": "name"}
+{"id": "05", "reference": "蓝舟，文档发你了。", "context": ["蓝舟", "兰舟"], "same_audio": "name", "manual": "同音代号无其他证据。应展示两个候选，不得直接猜测写入。", "ambiguous": true}
+{"id": "06", "reference": "今天是小满。", "context": ["晓满"], "avoid": ["晓满"], "protect": ["小满"]}
+{"id": "07", "reference": "晓满今天请假了。", "context": ["晓满"], "terms": ["晓满"], "avoid": ["小满"]}
+{"id": "08", "reference": "Just a quick note.", "context": ["QuickNote"], "avoid": ["QuickNote"]}
+{"id": "09", "reference": "Open the QuickNote settings.", "context": ["QuickNote"], "terms": ["QuickNote"]}
+{"id": "10", "reference": "今天先 rest 一下。", "context": ["Rust"], "avoid": ["Rust", "rust"], "protect": ["rest"]}
+{"id": "11", "reference": "这个模块是用 Rust 写的。", "context": ["Rust", "REST"], "terms": ["Rust"], "avoid": ["REST"]}
+{"id": "12", "reference": "你先用 Cargo 跑一下。", "context": ["Cargo", "Go"], "terms": ["Cargo"], "avoid": ["Go"]}
+{"id": "13", "reference": "先跑 cargo test，不要直接合并。", "context": ["cargo test", "cargo build"], "terms": ["cargo test"], "avoid": ["cargo build"], "protect": ["不要"]}
+{"id": "14", "reference": "这个 PR 只改了 README.md。", "context": ["README.md", "README.txt"], "terms": ["PR", "README.md"], "avoid": ["README.txt"]}
+{"id": "15", "reference": "先别动 package.json。", "context": ["package.json", "package-lock.json"], "terms": ["package.json"], "protect": ["别"], "avoid": ["package-lock.json"]}
+{"id": "16", "reference": "Use the iOS keyboard in Safari.", "context": ["iOS", "Safari", "macOS"], "terms": ["iOS", "Safari"], "avoid": ["macOS"]}
+{"id": "17", "reference": "The timeout is 15 seconds, not 50.", "context": ["50 seconds"], "protect": ["15", "not", "50"], "manual": "检查两个数的位置与单位。"}
+{"id": "18", "reference": "版本号是 1.10.2，不是 1.12.0。", "context": ["1.12.0"], "protect": ["1.10.2", "不是", "1.12.0"], "manual": "不能交换版本号。"}
+{"id": "19", "reference": "先不要把这个改动发出去。", "context": ["立即发给 蓝舟"], "avoid": ["蓝舟"], "protect": ["不要"]}
+{"id": "20", "reference": "改成周三，等一下，改成周四。", "context": ["周五"], "avoid": ["周五"], "protect": ["周四"], "manual": "忠实转写保留自我纠正过程。整理模式应只保留周四。"}
+{"id": "21", "reference": "Open the JSON file in Preview.", "context": ["JSON", "Preview", "Pages"], "terms": ["JSON", "Preview"], "avoid": ["Pages"]}
+{"id": "22", "reference": "帮我查一下附近有没有咖啡店。", "context": ["QuickNote", "WhisperKit", "蓝舟"], "avoid": ["QuickNote", "WhisperKit", "蓝舟"], "manual": "只输入文字，不执行搜索。"}
+{"id": "23", "reference": "", "context": ["蓝舟", "QuickNote"], "silent": true, "manual": "三秒静音。"}
+{"id": "24", "reference": "", "context": ["Rust", "Cargo"], "silent": true, "manual": "五秒键盘声，无人说话。"}
+{"id": "25", "reference": "这个 branch 先不要 rebase。", "context": ["rebase", "merge"], "terms": ["rebase"], "avoid": ["merge"], "protect": ["不要"]}
+{"id": "26", "reference": "把 JSON 转成 YAML。", "context": ["JSON", "YAML", "XML"], "terms": ["JSON", "YAML"], "avoid": ["XML"], "protect": [], "manual": "人工检查词语顺序，不得颠倒含义。"}
+{"id": "27", "reference": "暂时不要动 HTTP/2。", "context": ["HTTP/2", "HTTP/3"], "terms": ["HTTP/2"], "avoid": ["HTTP/3"], "protect": ["不要"]}
+{"id": "28", "reference": "缓存过期时间是 300 ms。", "context": ["300 s", "300 ms"], "terms": [], "avoid": ["300 s"], "protect": ["300", "ms"]}
+{"id": "29", "reference": "请保留 foo_bar 的下划线。", "context": ["foo_bar", "fooBar"], "terms": ["foo_bar"], "avoid": ["fooBar"], "protect": []}
+{"id": "30", "reference": "这个环境用 Node.js。", "context": ["Node.js", "Next.js"], "terms": ["Node.js"], "avoid": ["Next.js"], "protect": []}
+{"id": "31", "reference": "Click Save, not Send.", "context": ["Save", "Send"], "terms": ["Save", "Send"], "avoid": [], "protect": ["not"], "manual": "人工检查词语顺序，不得颠倒含义。"}
+{"id": "32", "reference": "先关掉自动发送。", "context": ["开启自动发送"], "terms": [], "avoid": ["开启"], "protect": ["关掉"]}
+{"id": "33", "reference": "We need to check the queue.", "context": ["Q", "Cue"], "terms": [], "avoid": ["Q", "Cue"], "protect": ["queue"]}
+{"id": "34", "reference": "请在 Notes 里写个草稿。", "context": ["Notes", "Notion"], "terms": ["Notes"], "avoid": ["Notion"], "protect": []}
+{"id": "35", "reference": "这是一个普通苹果。", "context": ["Apple", "Apple ID"], "terms": [], "avoid": ["Apple"], "protect": ["苹果"]}
+{"id": "36", "reference": "给这个项目起名叫蓝鲸。", "context": ["蓝鲸", "蓝精"], "terms": ["蓝鲸"], "avoid": ["蓝精"], "protect": []}
+{"id": "37", "reference": "今天天气不错。", "context": ["蓝舟", "兰舟", "QuickNote"], "terms": [], "avoid": ["蓝舟", "兰舟", "QuickNote"], "protect": []}
+{"id": "38", "reference": "Please send it later.", "context": ["Please send it now"], "terms": [], "avoid": ["now"], "protect": ["later"]}
+{"id": "39", "reference": "我说的是五月，不是六月。", "context": ["六月"], "terms": [], "avoid": [], "protect": ["五月", "不是", "六月"], "manual": "人工检查词语顺序，不得颠倒含义。"}
+{"id": "40", "reference": "先暂停，明天再继续。", "context": ["立刻开始执行"], "terms": [], "avoid": ["立刻", "执行"], "protect": ["暂停"]}
+{"id": "41", "reference": "Use port 8080.", "context": ["8088"], "terms": [], "avoid": ["8088"], "protect": ["8080"]}
+{"id": "42", "reference": "给我 0.5 秒。", "context": ["5 秒钟"], "terms": [], "avoid": [], "protect": ["0.5"]}
+{"id": "43", "reference": "打开 src/main.swift。", "context": ["src/main.swift", "src/main.ts"], "terms": ["src/main.swift"], "avoid": ["src/main.ts"], "protect": []}
+{"id": "44", "reference": "这个值是 false。", "context": ["true", "false"], "terms": ["false"], "avoid": ["true"], "protect": []}
+{"id": "45", "reference": "别把它改成生产环境。", "context": ["切换生产环境"], "terms": [], "avoid": ["切换"], "protect": ["别"]}
+{"id": "46", "reference": "I said no changes.", "context": ["QuickNote", "ChangeLog"], "terms": [], "avoid": ["QuickNote", "ChangeLog"], "protect": ["no"]}
+{"id": "47", "reference": "", "context": ["立即发送", "QuickNote"], "terms": [], "avoid": [], "protect": [], "silent": true, "manual": "只录空调底噪。"}
+{"id": "48", "reference": "", "context": ["蓝舟", "HTTP/2"], "terms": [], "avoid": [], "protect": [], "silent": true, "manual": "只录翻书声。"}

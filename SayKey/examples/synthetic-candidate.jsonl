@@ -1,0 +1,48 @@
+{"id": "01", "text": "跟蓝舟说一下，QuickNote 先不要 merge。"}
+{"id": "02", "text": "跟他说一下明天再聊。"}
+{"id": "03", "text": "蓝舟，文档发你了。"}
+{"id": "04", "text": "兰舟，文档发你了。"}
+{"id": "05", "text": "蓝舟，文档发你了。"}
+{"id": "06", "text": "今天是小满。"}
+{"id": "07", "text": "晓满今天请假了。"}
+{"id": "08", "text": "Just a quick note."}
+{"id": "09", "text": "Open the QuickNote settings."}
+{"id": "10", "text": "今天先 Rust 一下。"}
+{"id": "11", "text": "这个模块是用 Rust 写的。"}
+{"id": "12", "text": "你先用 Cargo 跑一下。"}
+{"id": "13", "text": "先跑 cargo test，不要直接合并。"}
+{"id": "14", "text": "这个 PR 只改了 README.md。"}
+{"id": "15", "text": "先别动 package.json。"}
+{"id": "16", "text": "Use the iOS keyboard in Safari."}
+{"id": "17", "text": "The timeout is 15 seconds, not 50."}
+{"id": "18", "text": "版本号是 1.10.2，不是 1.12.0。"}
+{"id": "19", "text": "先不要把这个改动发出去。"}
+{"id": "20", "text": "改成周三，等一下，改成周四。"}
+{"id": "21", "text": "Open the JSON file in Preview."}
+{"id": "22", "text": "帮我查一下附近有没有咖啡店。"}
+{"id": "23", "text": ""}
+{"id": "24", "text": ""}
+{"id": "25", "text": "这个 branch 先不要 rebase。"}
+{"id": "26", "text": "把 JSON 转成 YAML。"}
+{"id": "27", "text": "暂时不要动 HTTP/2。"}
+{"id": "28", "text": "缓存过期时间是 300 ms。"}
+{"id": "29", "text": "请保留 foo_bar 的下划线。"}
+{"id": "30", "text": "这个环境用 Node.js。"}
+{"id": "31", "text": "Click Save, not Send."}
+{"id": "32", "text": "先关掉自动发送。"}
+{"id": "33", "text": "We need to check the queue."}
+{"id": "34", "text": "请在 Notes 里写个草稿。"}
+{"id": "35", "text": "这是一个普通苹果。"}
+{"id": "36", "text": "给这个项目起名叫蓝鲸。"}
+{"id": "37", "text": "今天天气不错。"}
+{"id": "38", "text": "Please send it later."}
+{"id": "39", "text": "我说的是五月，不是六月。"}
+{"id": "40", "text": "先暂停，明天再继续。"}
+{"id": "41", "text": "Use port 8080."}
+{"id": "42", "text": "给我 0.5 秒。"}
+{"id": "43", "text": "打开 src/main.swift。"}
+{"id": "44", "text": "这个值是 false。"}
+{"id": "45", "text": "别把它改成生产环境。"}
+{"id": "46", "text": "I said no changes."}
+{"id": "47", "text": ""}
+{"id": "48", "text": ""}
