@@ -17,15 +17,19 @@ private final class InvariantStubClient: RefineServiceClient, @unchecked Sendabl
         try await refine(selectedText: selectedText, style: config.defaultStyle, config: config, apiKey: apiKey)
     }
 
+    private func recordStyle(_ style: RefineStyle) {
+        lock.lock()
+        _styles.append(style)
+        lock.unlock()
+    }
+
     func refine(
         selectedText: String,
         style: RefineStyle,
         config: ServiceConfig,
         apiKey: String?
     ) async throws -> RefineOutcome {
-        lock.lock()
-        _styles.append(style)
-        lock.unlock()
+        recordStyle(style)
         if let handler {
             return try await handler(selectedText, style)
         }
@@ -158,9 +162,13 @@ final class RegressionInvariantTests: XCTestCase {
         let secrets = InMemorySecretStore()
         try secrets.saveSecret("sk-openai-only-secret", forAccount: SmallDiffStorageKeys.apiKeyAccount)
 
-        let voiceManager = VoiceConfigManager(storage: storage, secretStore: secrets, defaultConfig: .macOSDefault)
+        let voiceManager = VoiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: VoiceServicePreset.geminiLive1.config
+        )
         XCTAssertNil(
-            voiceManager.effectiveAPIKey(for: VoiceServicePreset.geminiLive1.config),
+            voiceManager.effectiveAPIKey(),
             "INV-07 VIOLATION: OpenAI key must never be sent to Google Gemini Voice"
         )
 
