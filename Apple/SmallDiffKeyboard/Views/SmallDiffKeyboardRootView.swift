@@ -40,6 +40,15 @@ struct SmallDiffKeyboardRootView: View {
         return Color(uiColor: .secondarySystemBackground)
     }
 
+    private var isSelectionStale: Bool {
+        switch model.sessionState {
+        case .preview(_, _, _, let stale), .error(_, _, let stale):
+            return stale
+        default:
+            return false
+        }
+    }
+
     private var topActionBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 5) {
@@ -48,14 +57,10 @@ struct SmallDiffKeyboardRootView: View {
                     .font(.system(size: 13, weight: .semibold))
             }
 
-            if model.sessionState.isLoading {
-                Spacer(minLength: 4)
-                Button("Cancel", action: model.cancel)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            } else if model.sessionState.isVisible {
+            if model.sessionState.isVisible {
                 Spacer(minLength: 4)
                 styleSwitchControl
+                    .opacity(model.sessionState.isLoading ? 0.60 : 1.0)
             } else {
                 if model.isSecureField {
                     Text("Password field")
@@ -93,7 +98,7 @@ struct SmallDiffKeyboardRootView: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: 38)
+        .frame(height: SmallDiffTokens.Keyboard.topBarHeight)
     }
 
     private var styleSwitchControl: some View {
@@ -122,81 +127,86 @@ struct SmallDiffKeyboardRootView: View {
         .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 
-    @ViewBuilder
+    /// Unified 3-zone in-keyboard panel matching macOS Popover geometry:
+    /// identical inset surface well + fixed-height footer across loading, looksGood, refined, error, and consent.
     private var inKeyboardPreviewPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if isSelectionStale {
+                staleWarningBanner
+            }
+
+            keyboardBodyWell
+            keyboardFooterBar
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+        .frame(minHeight: SmallDiffTokens.Keyboard.previewContainerMinHeight)
+    }
+
+    private var keyboardBodyWell: some View {
+        let wellHeight: CGFloat = isSelectionStale
+            ? SmallDiffTokens.Keyboard.wellHeight - 28
+            : SmallDiffTokens.Keyboard.wellHeight
+
+        return Group {
             switch model.sessionState {
             case .idle:
                 EmptyView()
 
+            case .loading:
+                HStack(spacing: 12) {
+                    ProgressView()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.activeStyle == .native ? "Rewriting in Native English…" : "Refining selection…")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Only your selected text is sent.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(SmallDiffTokens.Spacing.wellPadding)
+
             case .awaitingExternalConsent(let destination, _, _):
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Send to External Service?", systemImage: "lock.shield")
+                    Label("Confirm External Service", systemImage: "lock.shield.fill")
                         .font(.subheadline.weight(.semibold))
-                    Text("Only your selected text will be sent to \(destination). SmallDiff does not store text.")
+                    Text(destination)
+                        .font(.caption.monospaced())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            Color.primary.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
+                        )
+                    Text("Only your selected text is sent. SmallDiff never stores text.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    HStack {
-                        Button("Cancel", action: model.cancel)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        Spacer()
-                        Button("Send & Remember", action: model.approveExternalConsent)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                    }
                 }
+                .padding(SmallDiffTokens.Spacing.wellPadding)
 
-            case .loading:
-                VStack(spacing: 10) {
-                    Spacer()
-                    ProgressView()
-                    Text(model.activeStyle == .native ? "Rewriting in Native English…" : "Refining selection…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
-
-            case .preview(_, let outcome, let showDiff, let isSelectionStale):
-                if isSelectionStale {
-                    staleWarningBanner
-                }
-
+            case .preview(_, let outcome, let showDiff, _):
                 switch outcome {
                 case .looksGood:
-                    VStack(spacing: 6) {
-                        Spacer()
+                    HStack(spacing: 12) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.title2)
                             .foregroundStyle(.green)
-                        Text("Looks good")
-                            .font(.headline)
-                        Text(model.activeStyle == .minimal
-                             ? "Grammar and spelling look clean."
-                             : "Already sounds natural.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    HStack(spacing: 8) {
-                        if model.activeStyle == .minimal && !isSelectionStale {
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                model.switchStyle(.native)
-                            } label: {
-                                Label("Try Native", systemImage: "wand.and.stars")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Looks good")
+                                .font(.headline)
+                            Text(model.activeStyle == .minimal
+                                 ? "Grammar and spelling look clean."
+                                 : "Already sounds natural and idiomatic.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Button("Done", action: model.cancel)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        Spacer(minLength: 0)
                     }
+                    .padding(SmallDiffTokens.Spacing.wellPadding)
 
                 case .refined:
                     ScrollView {
@@ -207,70 +217,138 @@ struct SmallDiffKeyboardRootView: View {
                             fontSize: 15,
                             compact: true
                         )
-                        .padding(9)
-                    }
-                    .frame(maxHeight: 136)
-                    .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 8))
-
-                    HStack(spacing: 8) {
-                        Button {
-                            model.toggleDiff()
-                        } label: {
-                            Label(showDiff ? "Clean" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Spacer()
-
-                        Button("Cancel", action: model.cancel)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                        Button("Replace") {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            _ = model.confirmReplace()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(isSelectionStale)
+                        .padding(SmallDiffTokens.Spacing.wellPadding)
                     }
                 }
 
-            case .error(_, let error, let isSelectionStale):
-                if isSelectionStale {
-                    staleWarningBanner
-                }
+            case .error(_, let error, _):
                 ScrollView {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
-                        Text(error.userMessage)
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Refinement Failed")
+                                .font(.subheadline.weight(.semibold))
+                            Text(error.userMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
-                    .padding(8)
-                }
-                .frame(maxHeight: 120)
-                .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 8))
-
-                HStack {
-                    Button("Back to Keyboard", action: model.cancel)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Spacer()
-                    if error.isRetryable {
-                        Button("Retry", action: model.retry)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(isSelectionStale)
-                    }
+                    .padding(SmallDiffTokens.Spacing.wellPadding)
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
-        .frame(minHeight: 196)
+        .frame(maxWidth: .infinity, minHeight: wellHeight, maxHeight: wellHeight, alignment: .leading)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+        )
+    }
+
+    private var keyboardFooterBar: some View {
+        HStack(spacing: 8) {
+            switch model.sessionState {
+            case .idle:
+                EmptyView()
+
+            case .loading:
+                Text("Analyzing selection")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button("Cancel", action: model.cancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+            case .awaitingExternalConsent:
+                Button("Cancel", action: model.cancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Spacer(minLength: 4)
+                Button("Send & Remember", action: model.approveExternalConsent)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+            case .preview(_, let outcome, let showDiff, let isStale):
+                switch outcome {
+                case .looksGood:
+                    if model.activeStyle == .minimal && !isStale {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            model.switchStyle(.native)
+                        } label: {
+                            Label("Try Native", systemImage: "wand.and.stars")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else {
+                        Text("No edits needed")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Done", action: model.cancel)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                case .refined(_, _, let segments):
+                    let editCount = DiffAttributedText.logicalEditCount(segments: segments)
+
+                    Button {
+                        model.toggleDiff()
+                    } label: {
+                        Label(showDiff ? "Clean" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if !isStale {
+                        if outcome.isFullSentenceRewrite {
+                            Text("Rewrite")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        } else if editCount > 0 {
+                            Text("\(editCount) \(editCount == 1 ? "edit" : "edits")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button("Cancel", action: model.cancel)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                    Button("Replace") {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        _ = model.confirmReplace()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isStale)
+                }
+
+            case .error(_, let error, let isStale):
+                Button("Cancel", action: model.cancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Spacer(minLength: 4)
+                if error.isRetryable {
+                    Button("Retry", action: model.retry)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isStale)
+                }
+            }
+        }
+        .frame(height: SmallDiffTokens.Keyboard.footerHeight)
     }
 
     private var staleWarningBanner: some View {
@@ -283,6 +361,9 @@ struct SmallDiffKeyboardRootView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
+        .background(
+            Color.orange.opacity(0.16),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+        )
     }
 }

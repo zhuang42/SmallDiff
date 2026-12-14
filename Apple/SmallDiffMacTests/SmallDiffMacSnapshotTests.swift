@@ -14,24 +14,46 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         return url
     }
 
-    func testCaptureMacCUJSnapshots() throws {
+    func testCaptureMacCUJSnapshotsAndAssertGeometryConsistency() throws {
         // 1 & 2. Floating Refine Pill (Dark & Light)
         let pill = RefinePillView(onRefine: {})
             .padding(16)
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             pill,
             appearanceName: .darkAqua,
             canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
             fileName: "01_mac_refine_pill_dark.png"
         )
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             pill,
             appearanceName: .aqua,
             canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
             fileName: "02_mac_refine_pill_light.png"
         )
 
-        // 3 & 4. Preview Popover — Minimal Word Diff (Dark & Light)
+        // 3. Preview Popover — Loading State (Dark)
+        let loadingAnchor = SelectionAnchor(sourceID: "TextEdit:1", selectedText: "I’ll probally miss standup today.")
+        let loadingPopover = PreviewPopoverView(
+            state: .loading(anchor: loadingAnchor, requestID: UUID()),
+            activeStyle: .minimal,
+            modelLabel: "On-Device",
+            onSwitchStyle: { _ in },
+            onToggleDiff: {},
+            onReplace: {},
+            onCancel: {},
+            onRetry: {},
+            onApproveConsent: {}
+        )
+        .padding(8)
+
+        let loadingSize = try renderMacSnapshot(
+            loadingPopover,
+            appearanceName: .darkAqua,
+            canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
+            fileName: "03_mac_popover_loading_dark.png"
+        )
+
+        // 4 & 5. Preview Popover — Minimal Word Diff (Dark & Light)
         let minimalOrig = "I’ll probally miss standup today, can you explain me why retry_count is 3?"
         let minimalRev = "I’ll probably miss standup today; can you explain why retry_count is 3?"
         let minimalOutcome: RefineOutcome = .refined(
@@ -53,20 +75,20 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         )
         .padding(8)
 
-        try renderMacSnapshot(
+        let minimalDiffSize = try renderMacSnapshot(
             minimalPopover,
             appearanceName: .darkAqua,
             canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
-            fileName: "03_mac_popover_minimal_diff_dark.png"
+            fileName: "04_mac_popover_minimal_diff_dark.png"
         )
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             minimalPopover,
             appearanceName: .aqua,
             canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
-            fileName: "04_mac_popover_minimal_diff_light.png"
+            fileName: "05_mac_popover_minimal_diff_light.png"
         )
 
-        // 5 & 6. Preview Popover — Native Chinglish Smart Stacked Rewrite + Current Sentence indicator
+        // 6 & 7. Preview Popover — Native Chinglish Smart Stacked Rewrite + Sentence Badge
         let nativeOrig = "Please help me review this PR when you are convenient. This bug has a very big influence on our release time."
         let nativeRev = "Could you take a look at this PR when you get a chance? This bug has a major impact on our release timeline."
         let nativeOutcome: RefineOutcome = .refined(
@@ -90,21 +112,21 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         )
         .padding(8)
 
-        try renderMacSnapshot(
+        let nativeSize = try renderMacSnapshot(
             nativePopover,
             appearanceName: .darkAqua,
             canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
-            fileName: "05_mac_popover_native_rewrite_dark.png"
+            fileName: "06_mac_popover_native_rewrite_dark.png"
         )
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             nativePopover,
             appearanceName: .aqua,
             canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
-            fileName: "06_mac_popover_native_rewrite_light.png"
+            fileName: "07_mac_popover_native_rewrite_light.png"
         )
 
-        // 7. Preview Popover — Looks Good + Make sound more Native (N) Bridge
-        let looksGoodPopover = PreviewPopoverView(
+        // 8 & 9. Preview Popover — Looks Good (Minimal with Try Native [N] bridge & Native)
+        let looksGoodMinimalPopover = PreviewPopoverView(
             state: .preview(
                 anchor: SelectionAnchor(sourceID: "Notes:1", selectedText: "Please help me review this PR when you are convenient."),
                 outcome: .looksGood,
@@ -122,14 +144,39 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         )
         .padding(8)
 
-        try renderMacSnapshot(
-            looksGoodPopover,
+        let looksGoodMinimalSize = try renderMacSnapshot(
+            looksGoodMinimalPopover,
             appearanceName: .darkAqua,
             canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
-            fileName: "07_mac_popover_looks_good_bridge_dark.png"
+            fileName: "08_mac_popover_looks_good_minimal_dark.png"
         )
 
-        // 8. Preview Popover — Selection Changed Stale Guard + Copy Fallback
+        let looksGoodNativePopover = PreviewPopoverView(
+            state: .preview(
+                anchor: SelectionAnchor(sourceID: "Notes:1", selectedText: "I might need another day."),
+                outcome: .looksGood,
+                showDiff: false,
+                isSelectionStale: false
+            ),
+            activeStyle: .native,
+            modelLabel: "On-Device",
+            onSwitchStyle: { _ in },
+            onToggleDiff: {},
+            onReplace: {},
+            onCancel: {},
+            onRetry: {},
+            onApproveConsent: {}
+        )
+        .padding(8)
+
+        let looksGoodNativeSize = try renderMacSnapshot(
+            looksGoodNativePopover,
+            appearanceName: .darkAqua,
+            canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
+            fileName: "09_mac_popover_looks_good_native_dark.png"
+        )
+
+        // 10. Preview Popover — Selection Changed Stale Guard + Copy Fallback
         let stalePopover = PreviewPopoverView(
             state: .preview(anchor: minimalAnchor, outcome: minimalOutcome, showDiff: false, isSelectionStale: true),
             activeStyle: .minimal,
@@ -143,36 +190,122 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         )
         .padding(8)
 
-        try renderMacSnapshot(
+        let staleSize = try renderMacSnapshot(
             stalePopover,
             appearanceName: .darkAqua,
             canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
-            fileName: "08_mac_popover_stale_guard_dark.png"
+            fileName: "10_mac_popover_stale_guard_dark.png"
         )
 
-        // 9–12. Control Center Window (Status Ready, Permission Needed, Live Workbench, Model Settings)
+        // 11. Preview Popover — Error State (Dark)
+        let errorPopover = PreviewPopoverView(
+            state: .error(anchor: minimalAnchor, error: .timeout, isSelectionStale: false),
+            activeStyle: .minimal,
+            modelLabel: "gemma4:e4b",
+            onSwitchStyle: { _ in },
+            onToggleDiff: {},
+            onReplace: {},
+            onCancel: {},
+            onRetry: {},
+            onApproveConsent: {}
+        )
+        .padding(8)
+
+        let errorSize = try renderMacSnapshot(
+            errorPopover,
+            appearanceName: .darkAqua,
+            canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
+            fileName: "11_mac_popover_error_dark.png"
+        )
+
+        // 12. Preview Popover — External Service Consent (Dark)
+        let consentPopover = PreviewPopoverView(
+            state: .awaitingExternalConsent(
+                destination: "https://api.openai.com/v1",
+                originKey: "https://api.openai.com",
+                anchor: minimalAnchor
+            ),
+            activeStyle: .minimal,
+            modelLabel: "gpt-4o-mini",
+            onSwitchStyle: { _ in },
+            onToggleDiff: {},
+            onReplace: {},
+            onCancel: {},
+            onRetry: {},
+            onApproveConsent: {}
+        )
+        .padding(8)
+
+        let consentSize = try renderMacSnapshot(
+            consentPopover,
+            appearanceName: .darkAqua,
+            canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
+            fileName: "12_mac_popover_consent_dark.png"
+        )
+
+        // Hard Geometry Invariants — prevents popover box size jumps between states!
+        let allPopoverWidths = [
+            loadingSize.width,
+            minimalDiffSize.width,
+            nativeSize.width,
+            looksGoodMinimalSize.width,
+            looksGoodNativeSize.width,
+            staleSize.width,
+            errorSize.width,
+            consentSize.width
+        ]
+        for width in allPopoverWidths {
+            XCTAssertEqual(width, loadingSize.width, accuracy: 1.0, "Every popover state must have identical width")
+        }
+
+        XCTAssertEqual(
+            loadingSize.height,
+            looksGoodMinimalSize.height,
+            accuracy: 2.0,
+            "Loading and Looks Good (Minimal) popovers must have identical height (got \(loadingSize.height) vs \(looksGoodMinimalSize.height))"
+        )
+        XCTAssertEqual(
+            loadingSize.height,
+            looksGoodNativeSize.height,
+            accuracy: 2.0,
+            "Loading and Looks Good (Native) popovers must have identical height (got \(loadingSize.height) vs \(looksGoodNativeSize.height))"
+        )
+        XCTAssertEqual(
+            loadingSize.height,
+            minimalDiffSize.height,
+            accuracy: 4.0,
+            "Loading and short 2-line Minimal Diff popovers must maintain consistent height (got \(loadingSize.height) vs \(minimalDiffSize.height))"
+        )
+        XCTAssertEqual(
+            loadingSize.height,
+            errorSize.height,
+            accuracy: 4.0,
+            "Loading and Error popovers must maintain consistent height (got \(loadingSize.height) vs \(errorSize.height))"
+        )
+
+        // 13–16. Control Center Window (Status Ready, Permission Needed, Live Workbench full window, Model Settings)
         let coordinator = SmallDiffMacCoordinator()
         defer { coordinator.shutdown() }
 
         coordinator.trustStatus = .trusted
         coordinator.isEnabled = true
         coordinator.selectedMainTab = .overview
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
             size: CGSize(width: 580, height: 520),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
-            fileName: "09_mac_control_center_status_dark.png"
+            fileName: "13_mac_control_center_status_dark.png"
         )
 
         coordinator.trustStatus = .untrusted
         coordinator.selectedMainTab = .overview
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
             size: CGSize(width: 580, height: 520),
             appearanceName: .aqua,
             canvasBackground: .windowBackgroundColor,
-            fileName: "10_mac_control_center_permission_light.png"
+            fileName: "14_mac_control_center_permission_light.png"
         )
 
         coordinator.trustStatus = .trusted
@@ -184,41 +317,41 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             revised: wbRev,
             segments: WordDiffEngine.diff(original: wbOrig, revised: wbRev)
         )
-        try renderMacSnapshot(
-            TryItPlaygroundView(
+        _ = try renderMacSnapshot(
+            SmallDiffMainView(
                 coordinator: coordinator,
-                initialDraft: wbOrig,
-                initialStyle: .native,
-                initialOutcome: wbOutcome,
-                initialLatencyMs: 310
-            )
-            .frame(width: 580, height: 464),
-            size: CGSize(width: 580, height: 464),
+                initialWorkbenchDraft: wbOrig,
+                initialWorkbenchStyle: .native,
+                initialWorkbenchOutcome: wbOutcome,
+                initialWorkbenchLatencyMs: 310
+            ),
+            size: CGSize(width: 580, height: 520),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
-            fileName: "11_mac_workbench_native_dark.png"
+            fileName: "15_mac_workbench_native_dark.png"
         )
 
         coordinator.selectedMainTab = .model
-        try renderMacSnapshot(
+        _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
             size: CGSize(width: 580, height: 520),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
-            fileName: "12_mac_model_settings_dark.png"
+            fileName: "16_mac_model_settings_dark.png"
         )
     }
 
+    @discardableResult
     private func renderMacSnapshot<V: View>(
         _ view: V,
         size: CGSize? = nil,
         appearanceName: NSAppearance.Name,
         canvasBackground: NSColor,
         fileName: String
-    ) throws {
+    ) throws -> CGSize {
         guard let appearance = NSAppearance(named: appearanceName) else {
             XCTFail("Missing NSAppearance \(appearanceName.rawValue)")
-            return
+            return .zero
         }
 
         let isDark = (appearanceName == .darkAqua)
@@ -270,7 +403,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             bitsPerPixel: 0
         ) else {
             XCTFail("Could not allocate bitmap for \(fileName)")
-            return
+            return resolvedSize
         }
         rep.size = resolvedSize
 
@@ -280,7 +413,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
 
         guard let pngData = rep.representation(using: .png, properties: [:]) else {
             XCTFail("Failed to encode PNG for \(fileName)")
-            return
+            return resolvedSize
         }
         XCTAssertGreaterThan(pngData.count, 2048, "Rendered PNG \(fileName) was unexpectedly empty (\(pngData.count) bytes)")
 
@@ -293,5 +426,6 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         add(attachment)
 
         window.orderOut(nil)
+        return resolvedSize
     }
 }

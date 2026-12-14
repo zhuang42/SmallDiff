@@ -35,7 +35,7 @@ struct MacSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 10) {
                 providerCardPicker
 
                 if provider == .appleOnDevice {
@@ -60,7 +60,7 @@ struct MacSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         (isError ? Color.red : Color.green).opacity(0.08),
-                        in: RoundedRectangle(cornerRadius: 8)
+                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
                     )
                 }
 
@@ -89,11 +89,12 @@ struct MacSettingsView: View {
                     .disabled(isTesting)
                 }
 
-                Text("Connection test must succeed before switching services. API keys are stored in macOS Keychain. SmallDiff never saves your original or refined text.")
+                Text("Connection test must succeed before switching. API keys are stored in Keychain; text is never saved.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
+            .padding(SmallDiffTokens.Spacing.pagePadding)
         }
         .task {
             appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
@@ -106,7 +107,7 @@ struct MacSettingsView: View {
     }
 
     private var providerCardPicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("Choose Engine")
                     .font(.headline)
@@ -157,7 +158,7 @@ struct MacSettingsView: View {
         return Button {
             selectProvider(kind)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Image(systemName: icon)
                         .font(.system(size: 14, weight: .semibold))
@@ -184,10 +185,10 @@ struct MacSettingsView: View {
                 isSelected
                     ? Color.accentColor.opacity(0.11)
                     : Color(nsColor: .controlBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 10)
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                     .strokeBorder(
                         isSelected ? Color.accentColor : Color.primary.opacity(0.10),
                         lineWidth: isSelected ? 1.5 : 1
@@ -198,7 +199,7 @@ struct MacSettingsView: View {
     }
 
     private var appleOnDeviceSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Label("Apple Intelligence (FoundationModels)", systemImage: "cpu")
                     .font(.subheadline.weight(.semibold))
@@ -243,17 +244,20 @@ struct MacSettingsView: View {
                 }
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
 
     private var networkEndpointSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Server URL")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -261,7 +265,7 @@ struct MacSettingsView: View {
                     .textFieldStyle(.roundedBorder)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Model Name")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -270,11 +274,16 @@ struct MacSettingsView: View {
                         .textFieldStyle(.roundedBorder)
 
                     Button(action: fetchModels) {
-                        if isLoadingModels {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("Fetch Models", systemImage: "arrow.clockwise")
+                        HStack(spacing: 5) {
+                            if isLoadingModels {
+                                ProgressView().controlSize(.small)
+                                Text("Fetching…")
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                Text("Fetch Models")
+                            }
                         }
+                        .frame(minWidth: 96)
                     }
                     .disabled(isLoadingModels)
                 }
@@ -287,12 +296,12 @@ struct MacSettingsView: View {
                     }
                 }
             } else if provider == .ollama {
-                Text("Recommended for Apple Silicon Macs: `ollama pull gemma4:e4b` (fast) or `ollama pull qwen3.5:9b` (16 GB+).")
+                Text("Recommended for Apple Silicon: `ollama pull gemma4:e4b` (fast) or `qwen3.5:9b` (16 GB+).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("API Key (Optional, stored in Keychain)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -300,10 +309,13 @@ struct MacSettingsView: View {
                     .textFieldStyle(.roundedBorder)
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
@@ -322,10 +334,13 @@ struct MacSettingsView: View {
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
         }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .padding(11)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }

@@ -20,6 +20,22 @@ private struct SnapshotStubClient: RefineServiceClient {
     }
 }
 
+private struct HangingStubClient: RefineServiceClient {
+    func refine(selectedText: String, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+        return .looksGood
+    }
+
+    func refine(selectedText: String, style: RefineStyle, config: ServiceConfig, apiKey: String?) async throws -> RefineOutcome {
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+        return .looksGood
+    }
+
+    func testConnection(config: ServiceConfig, apiKey: String?) async throws -> ConnectionTestResult {
+        ConnectionTestResult(endpointDescription: "http://192.168.1.10:11434", modelName: config.modelName, locality: .localNetwork, detail: "OK")
+    }
+}
+
 @MainActor
 final class SmallDiffiOSSnapshotTests: XCTestCase {
     private var outputDirectory: URL {
@@ -182,6 +198,65 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             style: .dark,
             ignoreSafeArea: true,
             fileName: "06_ios_keyboard_native_rewrite_dark.png"
+        )
+
+        // 7. Custom Keyboard — Loading State (Dark)
+        let loadingProxy = MockKeyboardDocumentProxy(
+            fullText: minimalOrig,
+            selectionRange: NSRange(location: 0, length: (minimalOrig as NSString).length)
+        )
+        let loadingModel = KeyboardStateModel(
+            proxy: loadingProxy,
+            configManager: minimalConfigManager,
+            client: HangingStubClient(),
+            hasFullAccess: true,
+            needsInputModeSwitchKey: true
+        )
+        loadingModel.tapRefine()
+        try await waitUntil { loadingModel.sessionState.isLoading }
+
+        try renderiOSSnapshot(
+            SmallDiffKeyboardRootView(
+                model: loadingModel,
+                onAdvanceNextKeyboard: {},
+                nextKeyboardTarget: nil,
+                nextKeyboardAction: nil
+            )
+            .background(Color(uiColor: .secondarySystemBackground)),
+            size: CGSize(width: 393, height: 256),
+            style: .dark,
+            ignoreSafeArea: true,
+            fileName: "07_ios_keyboard_loading_dark.png"
+        )
+        loadingModel.cancel()
+
+        // 8. Custom Keyboard — Looks Good + Try Native (Dark)
+        let goodProxy = MockKeyboardDocumentProxy(
+            fullText: "I might need another day.",
+            selectionRange: NSRange(location: 0, length: 25)
+        )
+        let goodModel = KeyboardStateModel(
+            proxy: goodProxy,
+            configManager: minimalConfigManager,
+            client: SnapshotStubClient(outcome: .looksGood),
+            hasFullAccess: true,
+            needsInputModeSwitchKey: true
+        )
+        goodModel.tapRefine()
+        try await waitUntil { !goodModel.sessionState.isLoading }
+
+        try renderiOSSnapshot(
+            SmallDiffKeyboardRootView(
+                model: goodModel,
+                onAdvanceNextKeyboard: {},
+                nextKeyboardTarget: nil,
+                nextKeyboardAction: nil
+            )
+            .background(Color(uiColor: .secondarySystemBackground)),
+            size: CGSize(width: 393, height: 256),
+            style: .dark,
+            ignoreSafeArea: true,
+            fileName: "08_ios_keyboard_looks_good_dark.png"
         )
     }
 

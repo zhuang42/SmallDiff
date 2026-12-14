@@ -28,6 +28,10 @@ enum SmallDiffMainTab: String, CaseIterable, Identifiable {
 
 struct SmallDiffMainView: View {
     @Bindable var coordinator: SmallDiffMacCoordinator
+    var initialWorkbenchDraft: String? = nil
+    var initialWorkbenchStyle: RefineStyle? = nil
+    var initialWorkbenchOutcome: RefineOutcome? = nil
+    var initialWorkbenchLatencyMs: Int? = nil
     @State private var showTroubleshooting = false
 
     var body: some View {
@@ -40,7 +44,13 @@ struct SmallDiffMainView: View {
                 case .overview:
                     statusTab
                 case .playground:
-                    TryItPlaygroundView(coordinator: coordinator)
+                    TryItPlaygroundView(
+                        coordinator: coordinator,
+                        initialDraft: initialWorkbenchDraft ?? "Please help me review this PR when you are convenient.",
+                        initialStyle: initialWorkbenchStyle ?? .native,
+                        initialOutcome: initialWorkbenchOutcome,
+                        initialLatencyMs: initialWorkbenchLatencyMs
+                    )
                 case .model:
                     MacSettingsView(
                         configManager: coordinator.configManager,
@@ -92,7 +102,7 @@ struct SmallDiffMainView: View {
             .labelsHidden()
             .frame(width: 256)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
         .padding(.vertical, 12)
         .background(.bar)
     }
@@ -104,13 +114,13 @@ struct SmallDiffMainView: View {
 
     private var statusTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: SmallDiffTokens.Spacing.sectionGap) {
                 accessibilitySection
                 activeEngineRow
                 preferencesGroup
                 footerHint
             }
-            .padding(16)
+            .padding(SmallDiffTokens.Spacing.pagePadding)
         }
     }
 
@@ -195,10 +205,13 @@ struct SmallDiffMainView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(
                     coordinator.isAccessibilityTrusted ? Color.primary.opacity(0.08) : Color.orange.opacity(0.35),
                     lineWidth: 1
@@ -242,7 +255,10 @@ struct SmallDiffMainView: View {
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 34, height: 34)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .background(
+                    Color.accentColor.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control + 1, style: .continuous)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -284,16 +300,19 @@ struct SmallDiffMainView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
 
     private var preferencesGroup: some View {
-        VStack(spacing: 11) {
+        VStack(spacing: SmallDiffTokens.Spacing.sectionGap) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Default Style")
@@ -368,13 +387,19 @@ struct SmallDiffMainView: View {
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                    .background(
+                        Color.secondary.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
+                    )
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }

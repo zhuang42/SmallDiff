@@ -195,6 +195,92 @@ private final class PreviewKeyInterceptor {
     }
 }
 
+enum PopoverVerticalPlacement: Equatable {
+    case belowAnchor
+    case aboveAnchor
+}
+
+struct PopoverAnchorSession: Equatable {
+    let anchorRect: CGRect
+    let visibleFrame: CGRect
+    let placement: PopoverVerticalPlacement
+    let pinnedX: CGFloat
+    /// When `placement == .belowAnchor`, pinned TOP edge (`maxY`) of the panel.
+    /// When `placement == .aboveAnchor`, pinned BOTTOM edge (`minY`) of the panel.
+    let pinnedEdgeY: CGFloat
+}
+
+enum FloatingPanelGeometry {
+    static let anchorGap: CGFloat = 6
+    static let screenMargin: CGFloat = 8
+
+    static func makePopoverSession(
+        selectionBounds: CGRect?,
+        fallbackMouseLocation: CGPoint,
+        initialSize: CGSize,
+        visibleFrame: CGRect
+    ) -> PopoverAnchorSession {
+        let anchorRect = selectionBounds
+            ?? CGRect(x: fallbackMouseLocation.x, y: fallbackMouseLocation.y, width: 1, height: 1)
+
+        let spaceBelow = anchorRect.minY - anchorGap - (visibleFrame.minY + screenMargin)
+        let spaceAbove = (visibleFrame.maxY - screenMargin) - (anchorRect.maxY + anchorGap)
+        let placement: PopoverVerticalPlacement = (spaceBelow >= initialSize.height || spaceBelow >= spaceAbove)
+            ? .belowAnchor
+            : .aboveAnchor
+
+        let maxX = max(visibleFrame.minX + screenMargin, visibleFrame.maxX - initialSize.width - screenMargin)
+        let pinnedX = clamp(anchorRect.minX, min: visibleFrame.minX + screenMargin, max: maxX)
+
+        let pinnedEdgeY: CGFloat
+        switch placement {
+        case .belowAnchor:
+            let idealTop = anchorRect.minY - anchorGap
+            let minTop = visibleFrame.minY + screenMargin + initialSize.height
+            let maxTop = visibleFrame.maxY - screenMargin
+            pinnedEdgeY = clamp(idealTop, min: min(minTop, maxTop), max: maxTop)
+        case .aboveAnchor:
+            let idealBottom = anchorRect.maxY + anchorGap
+            let minBottom = visibleFrame.minY + screenMargin
+            let maxBottom = max(minBottom, visibleFrame.maxY - screenMargin - initialSize.height)
+            pinnedEdgeY = clamp(idealBottom, min: minBottom, max: maxBottom)
+        }
+
+        return PopoverAnchorSession(
+            anchorRect: anchorRect,
+            visibleFrame: visibleFrame,
+            placement: placement,
+            pinnedX: pinnedX,
+            pinnedEdgeY: pinnedEdgeY
+        )
+    }
+
+    static func origin(for size: CGSize, in session: PopoverAnchorSession) -> CGPoint {
+        let visible = session.visibleFrame
+        let maxX = max(visible.minX + screenMargin, visible.maxX - size.width - screenMargin)
+        let x = clamp(session.pinnedX, min: visible.minX + screenMargin, max: maxX)
+
+        let rawY: CGFloat
+        switch session.placement {
+        case .belowAnchor:
+            // Pin the top edge (maxY) so the header bar stays rock-solid under the cursor if height changes.
+            rawY = session.pinnedEdgeY - size.height
+        case .aboveAnchor:
+            // Pin the bottom edge (minY) right above the selection.
+            rawY = session.pinnedEdgeY
+        }
+
+        let minY = visible.minY + screenMargin
+        let maxY = max(minY, visible.maxY - size.height - screenMargin)
+        let y = clamp(rawY, min: minY, max: maxY)
+        return CGPoint(x: x, y: y)
+    }
+
+    private static func clamp(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
+        Swift.min(Swift.max(value, lower), upper)
+    }
+}
+
 @MainActor
 final class FloatingPanelController {
     private let session: RefineSessionController
@@ -213,6 +299,8 @@ final class FloatingPanelController {
 
     private var latestSnapshot: MacSelectionSnapshot?
     private var capturedSnapshot: MacSelectionSnapshot?
+    private var activePopoverAnchorSession: PopoverAnchorSession?
+    private var lastPillAnchorRect: CGRect?
 
     init(
         session: RefineSessionController,
@@ -284,6 +372,7 @@ final class FloatingPanelController {
         let probe = monitor.probeCurrentSelectionOrSentenceSync()
         switch probe {
         case .found(let snapshot):
+            lastPillAnchorRect = nil
             latestSnapshot = snapshot
             triggerRefine(with: snapshot)
         default:
@@ -328,6 +417,7 @@ final class FloatingPanelController {
     // MARK: - Actions
 
     private func triggerRefineFromPill() {
+        let pillFrame = (pillPanel?.isVisible == true) ? pillPanel?.frame : nil
         let probe = monitor.probeCurrentSelectionSync()
         guard case .found(let snapshot) = probe else {
             latestSnapshot = nil
@@ -337,11 +427,13 @@ final class FloatingPanelController {
             }
             return
         }
+        lastPillAnchorRect = pillFrame
         latestSnapshot = snapshot
         triggerRefine(with: snapshot)
     }
 
     private func triggerRefine(with snapshot: MacSelectionSnapshot) {
+        activePopoverAnchorSession = nil
         capturedSnapshot = snapshot
         hidePill()
         hideToast()
@@ -483,14 +575,14 @@ final class FloatingPanelController {
             hosting.rootView = rootView
             hosting.layoutSubtreeIfNeeded()
             let fittingSize = hosting.fittingSize
-            let origin = panelOrigin(near: selectionBounds, size: fittingSize, preferAbove: false)
+            let origin = pinnedPopoverOrigin(near: selectionBounds ?? lastPillAnchorRect, size: fittingSize)
             panel.setFrame(NSRect(origin: origin, size: fittingSize), display: true)
             panel.orderFrontRegardless()
         } else {
             let hosting = FirstMouseHostingView(rootView: rootView)
             hosting.layoutSubtreeIfNeeded()
             let fittingSize = hosting.fittingSize
-            let origin = panelOrigin(near: selectionBounds, size: fittingSize, preferAbove: false)
+            let origin = pinnedPopoverOrigin(near: selectionBounds ?? lastPillAnchorRect, size: fittingSize)
             let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: fittingSize))
             hosting.frame = NSRect(origin: .zero, size: fittingSize)
             panel.contentView = hosting
@@ -500,6 +592,26 @@ final class FloatingPanelController {
         }
 
         updateKeyInterceptor(for: state)
+    }
+
+    private func pinnedPopoverOrigin(near selectionBounds: CGRect?, size: CGSize) -> CGPoint {
+        if let existing = activePopoverAnchorSession {
+            return FloatingPanelGeometry.origin(for: size, in: existing)
+        }
+
+        let fallbackMouse = NSEvent.mouseLocation
+        let referencePoint = selectionBounds?.origin ?? fallbackMouse
+        let targetScreen = NSScreen.screens.first { $0.frame.contains(referencePoint) } ?? NSScreen.main
+        let visible = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let session = FloatingPanelGeometry.makePopoverSession(
+            selectionBounds: selectionBounds,
+            fallbackMouseLocation: fallbackMouse,
+            initialSize: size,
+            visibleFrame: visible
+        )
+        activePopoverAnchorSession = session
+        return FloatingPanelGeometry.origin(for: size, in: session)
     }
 
     private func updateKeyInterceptor(for state: RefineSessionState) {
@@ -560,6 +672,8 @@ final class FloatingPanelController {
     private func hidePreview() {
         keyInterceptor?.stop()
         previewPanel?.orderOut(nil)
+        activePopoverAnchorSession = nil
+        lastPillAnchorRect = nil
     }
 
     private func showToast(_ message: String) {

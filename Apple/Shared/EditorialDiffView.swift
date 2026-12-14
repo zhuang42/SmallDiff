@@ -70,44 +70,64 @@ struct EditorialDiffView: View {
 
     private var stackedRewriteComparison: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("ORIGINAL")
-                    .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
-                    .tracking(0.5)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: compact ? 9.5 : 10))
+                        .foregroundStyle(Color.red.opacity(0.75))
+                    Text("ORIGINAL")
+                        .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
+                        .tracking(0.5)
+                        .foregroundStyle(.secondary)
+                }
 
                 Text(original)
                     .font(.system(size: max(11.5, fontSize - 1)))
                     .lineSpacing(1.5)
                     .foregroundStyle(.secondary)
-                    .strikethrough(true, color: Color.red.opacity(0.65))
+                    .strikethrough(true, color: Color.red.opacity(0.60))
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 8)
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.red.opacity(0.55))
-                            .frame(width: 2.5)
-                    }
             }
+            .padding(.horizontal, compact ? 8 : 9)
+            .padding(.vertical, compact ? 6 : 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Color.red.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+                    .strokeBorder(Color.red.opacity(0.18), lineWidth: 0.75)
+            )
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(style == .native ? "NATIVE ENGLISH" : "SUGGESTED")
-                    .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
-                    .tracking(0.5)
-                    .foregroundStyle(Color.green)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: compact ? 9.5 : 10))
+                        .foregroundStyle(Color.green)
+                    Text(style == .native ? "NATIVE ENGLISH" : "SUGGESTED")
+                        .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
+                        .tracking(0.5)
+                        .foregroundStyle(Color.green)
+                }
 
                 Text(revised)
                     .font(.system(size: fontSize, weight: .medium))
                     .lineSpacing(compact ? 1.5 : 2.5)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 8)
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.green)
-                            .frame(width: 2.5)
-                    }
             }
+            .padding(.horizontal, compact ? 8 : 9)
+            .padding(.vertical, compact ? 6 : 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Color.green.opacity(0.09),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+                    .strokeBorder(Color.green.opacity(0.24), lineWidth: 0.75)
+            )
         }
     }
 }

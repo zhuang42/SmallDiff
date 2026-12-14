@@ -68,13 +68,13 @@ components:
   preview-popover:
     backgroundColor: "{colors.surface-group-dark}"
     rounded: "{rounded.panel}"
-    padding: "12px 14px"
-    width: "388px"
+    padding: "14px"
+    width: "392px"
   button-primary:
     backgroundColor: "{colors.system-tint-dark}"
     textColor: "#FFFFFF"
-    rounded: "{rounded.control}"
-    padding: "5px 11px"
+    rounded: "7px"
+    padding: "5px 10px"
   diff-insert:
     backgroundColor: "{colors.diff-insert-bg-dark}"
     textColor: "{colors.diff-insert-dark}"
@@ -98,69 +98,70 @@ SmallDiff is an **Operate-mode** utility built to feel indistinguishable from a 
 Instead of decorative brand chrome, SmallDiff's craft lives in **restraint, clarity, and instant editorial comparison**:
 - Zero duplicate hero banners or card-inside-card clutter in settings windows.
 - One clear primary CTA per screen, with troubleshooting tucked cleanly into progressive disclosure.
-- A unified, fixed-width (`388pt`) floating popover that effortlessly bridges **Minimal** (surgical 1–2 word diffs) and **Native** (full-sentence Chinglish → local English rewrites), and supports both **Passive** (selection-triggered) and **Proactive** (pause-triggered auto-suggestion) workflows without ever silently overwriting the user's words.
+- A unified, fixed-width (`392pt`) floating popover with a **rock-solid 3-zone anatomy** (`24pt` header · `minHeight: 78pt` inset content well · `28pt` footer) and **session-pinned anchor geometry** so transitioning across `.loading` → `.looksGood` / `.refined` / `.error` produces zero layout jump and zero cursor drift.
+- Bridges **Minimal** (surgical 1–2 word diffs) and **Native** (full-sentence Chinglish → local English rewrites), with `⌥⇧R` current-sentence grab when no text is highlighted (and Proactive auto-pause gated behind Eval accuracy thresholds).
 
 **Key Characteristics:**
-- **100% iOS & macOS System Color Parity:** `.tint` (`#0A84FF` Dark / `#007AFF` Light) drives every primary button and active control; `.green`, `.red`, and `.orange` carry strict semantic meaning only.
-- **Two Orthogonal, Effortless Modes:** `Trigger` (`Passive` / `Proactive`) controls *when* SmallDiff speaks; `Style` (`Minimal` / `Native`) controls *how deeply* it edits — and `Minimal | Native` is toggleable live right inside any Preview Popover (`N` key).
-- **Non-Intrusive Proactive UX:** In Proactive mode, SmallDiff stays invisible while typing or when a sentence already reads well, floats a compact pre-computed suggestion card only after a natural pause when an improvement exists, and vanishes instantaneously the moment the user types another character.
-- **Keyboard-First Muscle Memory:** `⌥⇧R` Refine · `N` toggle Minimal/Native · `D` toggle Diff · `↩` Replace · `Esc` Dismiss · `⌘Z` Undo.
+- **100% iOS & macOS System Color Parity:** `.tint` (`#0A84FF` Dark / `#007AFF` Light) drives every primary button, active control, and app icon diff bar; `.green`, `.red`, and `.orange` carry strict semantic meaning only.
+- **Unified 3-Zone Popover & Keyboard Anatomy:** `.loading`, `.looksGood`, `.refined`, `.error`, and `.awaitingExternalConsent` all share the exact same header, inset surface well, and bottom footer slot (`Cancel`, `Done`, `Replace` never jump between rows).
+- **Session-Pinned Popover Anchoring:** Captures selection bounds (or pill/cursor fallback) ONCE per session and pins the anchor edge across height changes so switching `Minimal ↔ Native` or toggling `Diff` never teleports the popover.
+- **Keyboard-First Muscle Memory:** `⌥⇧R` Refine (selection or current sentence) · `N` toggle Minimal/Native · `D` toggle Diff · `↩` Replace / Done · `Esc` Cancel · `⌘Z` Undo.
 
 ## Colors
 
 Pure Apple semantic system colors across both Light and Dark appearances — zero hard-coded non-system accents on controls.
 
 ### Primary (Interactive)
-- **System Accent (`.tint` / `Color.accentColor`)** (`#0A84FF` Dark / `#007AFF` Light): Primary actions (`Replace`, `Refine`, `Enable Accessibility`, active tab, toggles). Automatically respects user's macOS Accent Color preference.
+- **System Accent (`.tint` / `Color.accentColor`)** (`#0A84FF` Dark / `#007AFF` Light): Primary actions (`Replace`, `Refine`, `Enable Accessibility`, active tab, toggles) and the SmallDiff app icon highlight bar. Automatically respects user's macOS Accent Color preference.
 
 ### Semantic (Diff & Status)
 - **System Green (`.green`)** (`#30D158` Dark / `#248A3D` Light): Word-diff insertions (tinted pill `12–16%` fill + medium weight), `Looks good`, `Ready`, and `On-Device` privacy verification.
-- **System Red (`.red`)** (`#FF453A` Dark / `#D70015` Light): Word-diff deletions (always paired with strikethrough + subtle `10–15%` fill) and failure states.
-- **System Orange (`.orange`)** (`#FF9F0A` Dark / `#C93400` Light): Accessibility permission needed, Full Access Off, stale selection lockout, and Proactive external-API warning.
+- **System Red (`.red`)** (`#FF453A` Dark / `#D70015` Light): Word-diff deletions (always paired with strikethrough + subtle `10–14%` fill) and failure states.
+- **System Orange (`.orange`)** (`#FF9F0A` Dark / `#C93400` Light): Accessibility permission needed, Full Access Off, and stale selection lockout.
 
 ### Neutral
 - **Native System Materials & Semantic Surfaces** (`windowBackgroundColor`, `controlBackgroundColor`, `.regularMaterial` on macOS; `systemGroupedBackground`, `secondarySystemGroupedBackground`, Liquid Glass `.clear` on iOS).
 
 ### Named Rules
 - **The System-Native Rule.** Interactive controls always use Apple's semantic `.tint` (`Color.accentColor`); green, red, and orange are reserved strictly for diff markup and system status, never competing as primary button colors.
-- **The Non-Color Cue Rule.** Deletions always pair red with strikethrough; insertions pair green with rounded highlight pills; warnings pair orange with SF Symbols and explicit text.
-- **The Silent-Unless-Helpful Rule (Proactive).** Proactive mode never renders a "Looks good" toast or spinner while you type — it stays completely invisible unless it has a verified, concrete improvement ready.
+- **The Non-Color Cue Rule.** Deletions always pair red with strikethrough; insertions pair green with rounded highlight pills; full-sentence rewrites use full-border tinted containers with leading SF Symbols (`minus.circle.fill` / `checkmark.circle.fill`) — never one-sided vertical accent bars; warnings pair orange with SF Symbols and explicit text.
+- **The Zero-Jump Popover Rule.** Every popover state shares the exact same `392pt` width, `24pt` header, `minHeight: 78pt` inset well, `28pt` footer, and session-pinned anchor coordinates.
 
 ## Typography
 
-**UI & Prose Font:** Native San Francisco (`SF Pro Text` / `SF Pro Display`), respecting Dynamic Type styles on iOS. **Technical / Keycap Font:** `SF Mono` strictly for keyboard shortcuts (`⌥⇧R`, `N`, `D`, `↩`, `Esc`), code identifiers (`retry_count`), URLs, and latency readouts (`118 ms`).
+**UI & Prose Font:** Native San Francisco (`SF Pro Text` / `SF Pro Display`), respecting Dynamic Type styles on iOS. **Technical / Keycap Font:** `SF Mono` strictly for keyboard shortcuts (`⌥⇧R`, `N`, `D`, `↩`, `Esc`), code identifiers (`retry_count`), URLs, and latency readouts (`310 ms`).
 
 ### Hierarchy
 - **Window / Section Heading** (Semibold, 15–17pt macOS / `.headline` iOS)
 - **Preview Prose** (Regular, 13.5pt macOS / 15pt iOS keyboard, 1.55 line-height): Clean reading rhythm for both 1-word fixes and full-sentence Native rewrites.
 - **Control Label** (Medium, 12–13pt macOS / `.subheadline` iOS)
-- **Meta / Keycap** (Medium, 11pt, tabular numerals, `SF Mono` for keycaps)
+- **Meta / Keycap** (Medium, 10–11pt, tabular numerals, `SF Mono` for keycaps)
 
 ## Layout
 
 - **Floating Refine Pill (Passive):** `30pt` tall translucent capsule (`SmallDiffMark` + `Refine`), `6pt` near selection.
-- **Floating Proactive Suggestion Card:** Compact `388pt` card with pre-loaded suggestion, subtle `Auto · Native` (or `Auto · Minimal`) tag, instant `Replace ↩` / `Diff D` / `Ignore Esc` actions — dismisses immediately on any typing keystroke.
-- **Floating Preview Popover:** Fixed `388pt` width (`14pt` horizontal / `12pt` vertical padding), top header with live `Minimal | Native` segmented switch + `×` close, prose well (`minHeight: 46pt`, `maxHeight: 210pt`), single-row action footer (`Clean | Diff [D]` left; `Cancel` + System Blue `Replace ↩` right).
-- **macOS Control Center:** Clean `540×500pt` window, unified header (`Status` · `Try It` · `Model`), native inset-grouped rows with zero redundant hero card and progressive disclosure for stale beta TCC reset.
-- **iOS Companion & Keyboard:** Native `List(.insetGrouped)`, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with quick `Minimal / Native` pill + `Refine` (or Proactive `1 fix` chip on pause).
+- **Floating Preview Popover:** Fixed `392pt` width (`14pt` padding), `24pt` top header (`Minimal | Native` + `×`), unified inset content well (`minHeight: 78pt`, scroll cap `216pt`), `28pt` single-row action footer (`Clean/Diff [D]` or `Try Native [N]` left; `Cancel` + System Blue `Replace ↩` / `Done ↩` right).
+- **macOS Control Center:** Clean `580×520pt` window, unified header (`Status` · `Try It` · `Model`), uniform `16pt` page padding across all 3 tabs, `11pt` grouped cards, zero bottom clipping.
+- **iOS Companion & Keyboard:** Native `List(.insetGrouped)`, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with persistent `Minimal | Native` switch, uniform `134pt` inset preview well (`secondarySystemGroupedBackground` + hairline border), and fixed `32pt` footer bar across all states.
 
 ## Elevation & Depth
 
 - **Window Interiors:** Flat tonal layering (`windowBackground` → inset `controlBackground` with hairline separators). Zero drop shadows inside regular windows.
-- **Floating Surfaces:** Native `.regularMaterial` vibrancy + soft ambient shadow (`0 12px 32px rgba(0,0,0,0.28)` for popovers, `0 4px 14px rgba(0,0,0,0.18)` for pills) + `0.75pt` hairline edge rim.
+- **Floating Surfaces:** Native `.regularMaterial` vibrancy + soft ambient shadow (`0 6px 16px rgba(0,0,0,0.22)` for popovers, `0 2px 7px rgba(0,0,0,0.16)` for pills) + `0.8pt` hairline edge rim.
 
 ## Shapes
 
 - **Pills & Status Chips:** Full capsule (`999px`).
-- **Floating Popover & Proactive Card:** Continuous `14px` macOS corner radius.
-- **Inset Prose Well & Grouped Sections:** Continuous `10px` radius (`16px` on iOS grouped containers).
-- **Buttons, Keycaps, Diff Pills:** `7px` buttons, `5px` keycaps, `4px` inline diff pills.
+- **Floating Popover:** Continuous `14px` macOS corner radius.
+- **Grouped Cards:** Continuous `11px` radius (`16px` on iOS inset grouped containers).
+- **Inset Prose Well:** Continuous `10px` radius with `0.75pt` hairline border.
+- **Buttons, Keycaps, Diff Pills:** `7px` buttons (`26pt` minHeight in popover), `4px` keycaps, `4px` inline diff pills.
 
 ## Components
 
 ### Signature Component: Dual-Mode Editorial Preview (`Minimal` ↔ `Native`)
-- **Minimal mode:** Highlights surgical 1–2 word spelling/grammar fixes with red strikethrough + green pill; shows calm `Looks good` with a quiet one-click **`Try Native Rewrite (N)`** link right underneath so if grammar is fine but the phrasing still feels like Chinglish, one press rewrites the sentence naturally!
-- **Native mode:** Rewrites Chinglish / literal translations into idiomatic local English. In `Clean` view (default), shows the fluent full sentence cleanly; in `Diff` view (`D`), shows clear `Original` → `Native` comparison (using compact before/after lines when >55% of words changed so full-sentence rewrites stay readable instead of chaotic confetti diffs!!).
+- **Minimal mode:** Highlights surgical 1–2 word spelling/grammar fixes with red strikethrough + green highlight + logical edit count; shows calm `Looks good` inside the same `78pt` inset well with a one-click **`Try Native [N]`** button in the footer.
+- **Native mode:** Rewrites Chinglish / literal translations into idiomatic local English. In `Clean` view (default), shows the fluent full sentence cleanly; in `Diff` view (`D`), automatically switches to stacked full-border `ORIGINAL` / `NATIVE ENGLISH` cards (with leading icons + semantic tint) when >55% of words change so full-sentence rewrites stay crisp and scannable.
 
 ### Proactive Suggestion Card (macOS) & Suggestion Chip (iOS)
 - Triggered only after typing pauses (~1.4s) on a finished sentence in an editable, non-password field.

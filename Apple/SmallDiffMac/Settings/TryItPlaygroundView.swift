@@ -56,7 +56,7 @@ struct TryItPlaygroundView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: SmallDiffTokens.Spacing.sectionGap) {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Live Workbench")
@@ -110,11 +110,14 @@ struct TryItPlaygroundView: View {
                     .font(.system(size: 13.5))
                     .scrollContentBackground(.hidden)
                     .padding(9)
-                    .frame(height: 86)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                    .frame(height: 82)
+                    .background(
+                        Color(nsColor: .textBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell, style: .continuous)
+                    )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
                     )
 
                 HStack(spacing: 10) {
@@ -158,7 +161,7 @@ struct TryItPlaygroundView: View {
 
                 resultCard
             }
-            .padding(20)
+            .padding(SmallDiffTokens.Spacing.pagePadding)
         }
         .onDisappear {
             cancelInFlight()
@@ -191,10 +194,13 @@ struct TryItPlaygroundView: View {
                     .controlSize(.small)
                 }
             }
-            .padding(12)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .padding(SmallDiffTokens.Spacing.cardPadding)
+            .background(
+                Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                     .strokeBorder(Color.accentColor.opacity(0.30), lineWidth: 1)
             )
         } else if let errorMessage {
@@ -218,10 +224,13 @@ struct TryItPlaygroundView: View {
                         .controlSize(.small)
                 }
             }
-            .padding(12)
-            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+            .padding(SmallDiffTokens.Spacing.cardPadding)
+            .background(
+                Color.orange.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                     .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
             )
         } else if let outcome {
@@ -242,37 +251,30 @@ struct TryItPlaygroundView: View {
                     }
                     Spacer()
                     if selectedStyle == .minimal {
-                        Button("Try Native") {
+                        Button {
                             selectedStyle = .native
                             requestRefineWithConsentCheck()
+                        } label: {
+                            Label("Try Native", systemImage: "wand.and.stars")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
                 }
-                .padding(14)
-                .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                .padding(SmallDiffTokens.Spacing.cardPadding)
+                .background(
+                    Color.green.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                         .strokeBorder(Color.green.opacity(0.26), lineWidth: 1)
                 )
 
-            case .refined(_, let revised, _):
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(showDiff ? (outcome.isFullSentenceRewrite ? "Before / After" : "Word Diff") : "Clean Preview")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            showDiff.toggle()
-                        } label: {
-                            Label(showDiff ? "Clean" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
+            case .refined(_, let revised, let segments):
+                let editCount = DiffAttributedText.logicalEditCount(segments: segments)
 
+                VStack(alignment: .leading, spacing: 10) {
                     ScrollView {
                         EditorialDiffView(
                             outcome: outcome,
@@ -281,19 +283,44 @@ struct TryItPlaygroundView: View {
                             fontSize: 13.5
                         )
                         .textSelection(.enabled)
-                        .padding(9)
+                        .padding(SmallDiffTokens.Spacing.wellPadding)
                     }
-                    .frame(minHeight: 54, maxHeight: 112)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .frame(minHeight: 74, maxHeight: 148)
+                    .background(
+                        Color(nsColor: .textBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.insetWell, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                    )
 
-                    HStack {
+                    HStack(spacing: 8) {
+                        Button {
+                            showDiff.toggle()
+                        } label: {
+                            Label(showDiff ? "Clean" : "Diff", systemImage: showDiff ? "doc.text" : "text.badge.checkmark")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
                         if isDraftEditedSinceRefine {
                             Text("Draft changed — refine again to replace.")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
+                        } else if outcome.isFullSentenceRewrite {
+                            Text("Rewrite")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        } else if editCount > 0 {
+                            Text("\(editCount) \(editCount == 1 ? "edit" : "edits")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
+
                         Spacer()
-                        Button("Dismiss") {
+
+                        Button("Cancel") {
                             self.outcome = nil
                             self.refinedSourceText = nil
                         }
@@ -312,11 +339,14 @@ struct TryItPlaygroundView: View {
                         .disabled(isDraftEditedSinceRefine)
                     }
                 }
-                .padding(12)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                .padding(SmallDiffTokens.Spacing.cardPadding)
+                .background(
+                    Color(nsColor: .controlBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 )
             }
         }
