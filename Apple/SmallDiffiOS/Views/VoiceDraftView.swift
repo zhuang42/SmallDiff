@@ -274,11 +274,9 @@ struct VoiceDraftView: View {
                 }
             }
 
-            if recorder.phase == .recording && (!recorder.liveInterimText.isEmpty || recorder.isVoiceEditingDraft) {
+            if recorder.phase == .recording && recorder.isVoiceEditingDraft {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(recorder.isVoiceEditingDraft
-                         ? "Spoken edit command:"
-                         : "Live caption:")
+                    Text("Spoken edit command:")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                     Text(recorder.liveInterimText.isEmpty
@@ -295,28 +293,75 @@ struct VoiceDraftView: View {
                 )
             }
 
-            ZStack(alignment: .topLeading) {
-                if recorder.text.isEmpty && !isEditingTranscript {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Speak naturally in Chinese, English, or both mixed together.")
+            if recorder.phase == .recording && !recorder.isVoiceEditingDraft && recorder.text.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !recorder.liveInterimText.isEmpty {
+                        Text(recorder.liveInterimText)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .lineSpacing(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text("Listening… speak Chinese, English, or mixed ZH+EN naturally.")
                             .font(.body)
                             .foregroundStyle(.secondary)
-                        Text("Example: “跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。”")
-                            .font(.callout)
-                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 8)
-                    .allowsHitTesting(false)
+
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Real-time captions via \(activeConfig.modelName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+            } else {
+                if recorder.phase == .recording && !recorder.isVoiceEditingDraft && !recorder.liveInterimText.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Live caption:")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(recorder.liveInterimText)
+                            .font(.callout)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(10)
+                    .background(
+                        Color.accentColor.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
                 }
 
-                TextEditor(text: $recorder.text)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 140)
-                    .focused($isEditingTranscript)
-                    .disabled(recorder.phase != .idle)
-                    .accessibilityLabel("Voice transcript")
+                ZStack(alignment: .topLeading) {
+                    if recorder.text.isEmpty && !isEditingTranscript && recorder.phase == .idle {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Speak naturally in Chinese, English, or both mixed together.")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                            Text("Example: “跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。”")
+                                .font(.callout)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 8)
+                        .allowsHitTesting(false)
+                    }
+
+                    TextEditor(text: $recorder.text)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 140)
+                        .focused($isEditingTranscript)
+                        .disabled(recorder.phase != .idle)
+                        .accessibilityLabel("Voice transcript")
+                }
             }
 
             if let sharedDraft {
@@ -344,7 +389,7 @@ struct VoiceDraftView: View {
 
             if !isEmptyText {
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         if activeConfig.engine.supportsVoiceEditing {
                             Button {
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -352,11 +397,12 @@ struct VoiceDraftView: View {
                                 recorder.start(onDeviceLocale: onDeviceLocale, editingDraft: true)
                             } label: {
                                 Label("Voice Edit", systemImage: "mic.fill")
+                                    .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
                             .disabled(recorder.phase != .idle)
                         }
 
@@ -365,15 +411,15 @@ struct VoiceDraftView: View {
                         } label: {
                             if isRefiningDraft {
                                 ProgressView()
-                                    .frame(maxWidth: .infinity)
                             } else {
                                 Label("Refine", systemImage: "wand.and.stars")
+                                    .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
                             }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
                         .disabled(isRefiningDraft || recorder.phase != .idle)
 
                         Button {
@@ -382,11 +428,14 @@ struct VoiceDraftView: View {
                             recorder.message = "Copied to clipboard."
                         } label: {
                             Label("Copy", systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Spacer(minLength: 2)
 
                         Button(role: .destructive) {
                             if let sharedDraft {

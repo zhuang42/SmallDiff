@@ -427,21 +427,27 @@ struct SmallDiffMainView: View {
                 HStack(spacing: 5) {
                     Text("⌥ ⇧ R")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.primary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(
-                            Color.secondary.opacity(0.14),
+                            Color.secondary.opacity(0.16),
                             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
                         )
-                    Text("⌥ ⇧ V")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            Color.accentColor.opacity(0.13),
-                            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
-                        )
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("⌥ ⇧ V")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        Color.secondary.opacity(0.16),
+                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
+                    )
                 }
             }
         }

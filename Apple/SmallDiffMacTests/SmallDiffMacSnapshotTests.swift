@@ -440,6 +440,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         XCTAssertEqual(voiceEditSize.width, loadingSize.width, accuracy: 1.0)
 
         // 21. Control Center — SayKey Voice & Personal Lexicon Settings (Dark)
+        coordinator.trustStatus = .trusted
         coordinator.voiceConfigManager.installStarterLexiconIfEmpty()
         coordinator.selectedMainTab = .voice
         _ = try renderMacSnapshot(

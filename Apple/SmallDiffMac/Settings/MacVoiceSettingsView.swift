@@ -48,57 +48,65 @@ struct MacVoiceSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                presetPickerCard
-                connectionCard
-                qualityCard
-                lexiconCard
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    presetPickerCard
+                    connectionCard
+                    qualityCard
+                    lexiconCard
 
-                if let statusMessage {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(isError ? Color.red : Color.green)
-                            .padding(.top, 1)
-                        Text(statusMessage)
-                            .font(.callout)
-                            .foregroundStyle(isError ? Color.red : Color.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        (isError ? Color.red : Color.green).opacity(0.08),
-                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
-                    )
-                }
-
-                HStack {
-                    Button("Reset Voice Consents") {
-                        voiceConfigManager.resetConsents()
-                        isError = false
-                        statusMessage = "Cleared saved cloud voice upload approvals."
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Spacer()
-
-                    Button(action: testAndSave) {
-                        if isTesting {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("Testing…")
-                            }
-                        } else {
-                            Text("Test & Save")
+                    if let statusMessage {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(isError ? Color.red : Color.green)
+                                .padding(.top, 1)
+                            Text(statusMessage)
+                                .font(.callout)
+                                .foregroundStyle(isError ? Color.red : Color.primary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            (isError ? Color.red : Color.green).opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+                        )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isTesting)
                 }
+                .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
+                .padding(.vertical, 12)
             }
-            .padding(SmallDiffTokens.Spacing.pagePadding)
+
+            Divider()
+
+            HStack {
+                Button("Reset Voice Consents") {
+                    voiceConfigManager.resetConsents()
+                    isError = false
+                    statusMessage = "Cleared saved cloud voice upload approvals."
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button(action: testAndSave) {
+                    if isTesting {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Testing…")
+                        }
+                    } else {
+                        Text("Test & Save")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isTesting)
+            }
+            .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
+            .padding(.vertical, 10)
+            .background(.bar)
         }
     }
 
