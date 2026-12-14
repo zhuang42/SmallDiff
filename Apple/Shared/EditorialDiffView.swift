@@ -2,10 +2,9 @@ import SwiftUI
 import SmallDiffCore
 
 /// Shared cross-platform preview & inline word-diff renderer for macOS and iOS.
-/// Both Minimal and Native styles share ONE clean visual language:
-/// - Default clean preview (`showDiff == false`): renders only the revised text cleanly,
-///   since the user's original text remains visible right in the source editor.
-/// - Word diff (`showDiff == true`): renders inline red-strikethrough deletions and green insertions.
+/// Both Minimal and Native styles share ONE unified single-well visual language (INV-01):
+/// - Default inline word diff (`showDiff == true`): renders inline red-strikethrough deletions and green insertions immediately.
+/// - Clean preview (`showDiff == false`, toggled via `D` / Clean): renders only the revised text cleanly.
 struct EditorialDiffView: View {
     let revised: String
     let segments: [DiffSegment]

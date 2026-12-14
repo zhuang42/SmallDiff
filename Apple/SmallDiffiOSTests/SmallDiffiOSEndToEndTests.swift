@@ -170,12 +170,25 @@ final class SmallDiffiOSEndToEndTests: XCTestCase {
         XCTAssertEqual(proxy.fullText, originalFull)
         XCTAssertTrue(model.sessionState.canReplace)
 
-        // Toggle Diff works cleanly.
+        // INV-01: Preview opens with inline word diff visible by default (`showDiff == true`).
+        if case .preview(_, _, true, false) = model.sessionState {
+            // Expected default
+        } else {
+            XCTFail("INV-01: Expected showDiff == true by default, got \(model.sessionState)")
+        }
+
+        // Toggle to Clean (`false`) and back to Diff (`true`).
+        model.toggleDiff()
+        if case .preview(_, _, false, false) = model.sessionState {
+            // Expected Clean view
+        } else {
+            XCTFail("Expected showDiff == false after toggling Clean")
+        }
         model.toggleDiff()
         if case .preview(_, _, true, false) = model.sessionState {
-            // Expected
+            // Expected Diff view restored
         } else {
-            XCTFail("Expected showDiff == true")
+            XCTFail("Expected showDiff == true after toggling Diff back on")
         }
 
         // Confirm Replace -> ONLY selection changes, no trailing newline / auto-send.

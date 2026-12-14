@@ -380,6 +380,11 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         )
         XCTAssertTrue(session.presentPrecomputed(anchor: anchor, outcome: outcome, style: .minimal, isSecureField: false))
         XCTAssertTrue(session.state.canReplace)
+        if case .preview(_, _, let showDiff, false) = session.state {
+            XCTAssertTrue(showDiff, "INV-01: Voice Edit preview must open with inline word diff enabled by default")
+        } else {
+            XCTFail("Expected preview state with showDiff == true")
+        }
 
         let prep = session.prepareReplacement(currentAnchor: anchor)
         guard case .success(let replacement) = prep else {
@@ -397,6 +402,26 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertTrue(textView.undoManager?.canUndo == true)
         textView.undoManager?.undo()
         XCTAssertEqual(textView.string, originalFull)
+    }
+
+    func testINV01_DiffAttributedTextRendersStrikethroughAndInsertRuns() {
+        let segments = WordDiffEngine.diff(original: "i loves you", revised: "I love you")
+        let attributed = DiffAttributedText.render(segments: segments)
+
+        XCTAssertEqual(DiffAttributedText.logicalEditCount(segments: segments), 2)
+
+        var deletedTexts: [String] = []
+        var insertedTexts: [String] = []
+        for run in attributed.runs {
+            let chunk = String(attributed[run.range].characters)
+            if run.strikethroughStyle == .single {
+                deletedTexts.append(chunk)
+            } else if run.backgroundColor != nil {
+                insertedTexts.append(chunk)
+            }
+        }
+        XCTAssertEqual(deletedTexts, ["i", "loves"])
+        XCTAssertEqual(insertedTexts, ["I", "love"])
     }
 
     private func waitUntil(

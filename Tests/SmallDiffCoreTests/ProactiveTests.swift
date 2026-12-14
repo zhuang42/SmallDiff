@@ -169,7 +169,7 @@ final class ProactiveFilterAndConfigTests: XCTestCase {
             .skip(reason: "command_or_url")
         )
         XCTAssertEqual(
-            ProactivePrefilter.evaluate(sentence: "https://github.com/zhuang42/SmallDiff/releases", bundleIdentifier: "com.apple.Notes", isLocalEndpoint: true, isLowPowerMode: false, elapsedIdleMs: 3_000),
+            ProactivePrefilter.evaluate(sentence: "https://github.com/example/smalldiff/releases", bundleIdentifier: "com.apple.Notes", isLocalEndpoint: true, isLowPowerMode: false, elapsedIdleMs: 3_000),
             .skip(reason: "command_or_url")
         )
         XCTAssertEqual(

@@ -125,12 +125,12 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 ### Named Rules
 - **The System-Native Rule.** Interactive controls always use Apple's semantic `.tint` (`Color.accentColor`); green, red, and orange are reserved strictly for diff markup and system status, never competing as primary button colors.
 - **The Non-Color Cue Rule.** Deletions always pair red with strikethrough; insertions pair green with rounded highlight fills; warnings pair orange with SF Symbols and explicit text.
-- **The Zero-Jump Popover Rule.** Every popover state shares the exact same `392pt` width, `24pt` header, `minHeight: 78pt` inset well, `28pt` footer, and session-pinned anchor coordinates.
-- **The Single-Style Preview Rule.** Both `Minimal` and `Native` share the exact same clean inset text view: default preview shows only the refined draft (since the original text stays highlighted right in the source editor), and clicking `Diff` (`D`) toggles inline word-level edits without duplicating the original in a second stacked card.
+- **The Zero-Jump Popover Rule.** Every popover state AND the floating SayKey `VoiceHUDView` share the exact same `392pt` width, `24pt` header, `minHeight: 78pt` inset well, `28pt` footer, and session-pinned anchor coordinates.
+- **The Single-Style Inline-Diff-First Rule (`INV-01`).** Both `Minimal` and `Native` share the exact same single inset text well without a redundant stacked "Original" card. When edits exist, **inline word diff (`showDiff == true`, red strikethrough deletions + green highlighted insertions) is shown immediately by default** so the user sees every edit in one glance; clicking `Clean` (`D`) toggles to plain revised text, and switching `Minimal ↔ Native` (`N`) preserves the active session's Diff/Clean toggle.
 
 ## Typography
 
-**UI & Prose Font:** Native San Francisco (`SF Pro Text` / `SF Pro Display`), respecting Dynamic Type styles on iOS. **Technical / Keycap Font:** `SF Mono` strictly for keyboard shortcuts (`⌥⇧R`, `N`, `D`, `↩`, `Esc`), code identifiers (`retry_count`), URLs, and latency readouts (`310 ms`).
+**UI & Prose Font:** Native San Francisco (`SF Pro Text` / `SF Pro Display`), respecting Dynamic Type styles on iOS. **Technical / Keycap Font:** `SF Mono` strictly for keyboard shortcuts (`⌥⇧R`, `⌥⇧V`, `N`, `D`, `↩`, `Esc`), code identifiers (`retry_count`), URLs, and latency readouts (`310 ms`).
 
 ### Hierarchy
 - **Window / Section Heading** (Semibold, 15–17pt macOS / `.headline` iOS)
@@ -140,20 +140,20 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 
 ## Layout
 
-- **Floating Refine Pill (Passive):** `30pt` tall translucent capsule (`SmallDiffMark` + `Refine`), `6pt` near selection.
-- **Floating Preview Popover:** Fixed `392pt` width (`14pt` padding), `24pt` top header (`Minimal | Native` + `×`), unified inset content well (`minHeight: 78pt`, scroll cap `216pt`), `28pt` single-row action footer (`Clean/Diff [D]` or `Try Native [N]` left; `Cancel` + System Blue `Replace ↩` / `Done ↩` right).
-- **macOS Control Center:** Clean `580×580pt` window, unified header (`Status` · `Try It` · `Model`), uniform `16pt` page padding across all 3 tabs, `11pt` grouped cards, opt-in `Proactive Suggestions (Beta)` row, zero bottom clipping.
-- **iOS Companion & Keyboard:** Native `List(.insetGrouped)` with **SayKey** voice dictation + setup/model config, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with persistent `Minimal | Native` switch, uniform `144pt` inset preview well (`secondarySystemGroupedBackground` + hairline border), and fixed `32pt` footer bar across all states (no iOS Proactive).
+- **Floating Refine + Voice Pill (Passive):** `30pt` tall translucent split capsule (`[ SmallDiffMark Refine | 🎙 ]`), `6pt` near selection.
+- **Floating Preview Popover & Voice HUD:** Fixed `392pt` width (`14pt` padding), `24pt` top header (`Minimal | Native` + `×`, or Voice engine badge + mode), unified inset content well (`minHeight: 78pt`, scroll cap `216pt`), `28pt` single-row action footer (`Clean/Diff [D]` or `Try Native [N]` left; `Cancel` + System Blue `Replace ↩` / `Done ↩` / `Apply Edit ↩` right).
+- **macOS Control Center:** Clean `580×580pt` window, unified 4-tab header (`Status` · `Voice` · `Try It` · `Model`), uniform `16pt` page padding across all tabs, pinned `.bar` footer on `Voice` (`Reset Voice Consents` / `Test & Save`), `11pt` grouped cards, zero bottom clipping.
+- **iOS Companion & Keyboard:** Native `List(.insetGrouped)` with **SayKey** real-time live streaming captions, non-truncating **`Voice Edit`** / `Refine` / `Copy` controls, Personal Lexicon, setup/model config, `44×44pt` touch targets, Voice-First Keyboard Pad (`Tap to Speak · 按键说话`), offline English QWERTY fallback (`ABC`), persistent `Minimal | Native` switch, uniform `144pt` inset preview well (`showDiff == true` by default), and fixed `32pt` footer bar (no iOS Proactive).
 
 ## Elevation & Depth
 
 - **Window Interiors:** Flat tonal layering (`windowBackground` → inset `controlBackground` with hairline separators). Zero drop shadows inside regular windows.
-- **Floating Surfaces:** Native `.regularMaterial` vibrancy + soft ambient shadow (`0 6px 16px rgba(0,0,0,0.22)` for popovers, `0 2px 7px rgba(0,0,0,0.16)` for pills/chips) + `0.8pt` hairline edge rim.
+- **Floating Surfaces:** Native `.regularMaterial` vibrancy + soft ambient shadow (`0 6px 16px rgba(0,0,0,0.22)` for popovers/Voice HUD, `0 2px 7px rgba(0,0,0,0.16)` for pills/chips) + `0.8pt` hairline edge rim.
 
 ## Shapes
 
 - **Pills & Status Chips:** Full capsule (`999px`).
-- **Floating Popover:** Continuous `14px` macOS corner radius.
+- **Floating Popover & Voice HUD:** Continuous `14px` macOS corner radius.
 - **Grouped Cards:** Continuous `11px` radius (`16px` on iOS inset grouped containers).
 - **Inset Prose Well:** Continuous `10px` radius with `0.75pt` hairline border.
 - **Buttons, Keycaps, Diff Pills:** `7px` buttons (`26pt` minHeight in popover), `4px` keycaps, `4px` inline diff pills.
@@ -161,24 +161,29 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 ## Components
 
 ### Signature Component: Unified Editorial Preview (`Minimal` ↔ `Native`)
-- **One visual style for both modes:** By default (`Clean`), both `Minimal` and `Native` render only the calm revised text inside the single `78pt+` inset well so the user compares directly against their still-visible original selection in the host app. Pressing `D` (`Diff`) toggles inline red-strikethrough / green-highlight word diff in the exact same well.
+- **Inline Word Diff by Default (`INV-01`):** Both `Minimal` and `Native` open directly with inline red-strikethrough deletions and green-highlight insertions inside the single `78pt+` inset well — delivering immediate SmallDiff clarity without a redundant double-stacked "Original" card. Pressing `D` (`Clean`) toggles to clean plain text and back, and switching `Minimal ↔ Native` (`N`) preserves the user's toggle within the session.
 - **Minimal ↔ Native bridge:** When `Minimal` finds no grammar issues, `Looks good` renders inside the same `78pt` inset well with a one-click **`Try Native [N]`** button in the footer.
+
+### SayKey Live Voice HUD (macOS `⌥⇧V` / Split Pill Mic)
+- Non-activating `392pt` glass panel matching `PreviewPopoverView` width 1:1 so **Single-Pass Voice Edit → Word Diff** transitions smoothly with zero horizontal jump.
+- Live dual-channel captions (solid finalized prose + muted italic interim hypothesis), audio level waveform, and explicit `Apply Edit ↩` / `Done ↩` / `Cancel Esc` footer.
 
 ### Proactive Suggestion Chip (macOS Opt-In Beta)
 - Grounded in real keystroke & HCI studies: `1.0s` pause after sentence-ending punctuation (`.`, `?`, `!`), `2.2s` pause for unpunctuated chat sentences, `1.2s` post-deletion cooldown, `14s` silent auto-fadeout.
 - Read-only Accessibility probe (never mutates caret or selection while typing), zero keylogging, strictly on-device (`Apple Intelligence` or loopback Ollama only), automatically excludes terminals, IDEs, password managers, code syntax, URLs, and Low Power Mode.
 - Pre-computes silently off-screen and floats a translucent `32pt` capsule (`SmallDiffMark` + 1-line truncated preview + `×`) ONLY when a meaningful improvement passes the significance filter — never shows spinners or "Looks good".
-- Vanishes in `<50ms` when the user keeps typing; clicking the chip or pressing `⌥⇧R` selects the sentence atomically and promotes the pre-computed result into the unified Preview Popover in `0ms`.
+- Vanishes in `<50ms` when the user keeps typing; clicking the chip or pressing `⌥⇧R` selects the sentence atomically and promotes the pre-computed result into the unified Preview Popover (`showDiff == true`) in `0ms`.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** use native Apple `.tint` (`Color.accentColor`) for all interactive buttons, segmented controls, and toggles on both macOS and iOS.
-- **Do** keep `Minimal` and `Native` on one unified preview surface (`Clean` revised text by default, `D` for inline word diff) so the original text stays readable in the source editor without double-nested cards.
+- **Do** show inline word diff (`showDiff == true`) by default inside the single unified inset well for both `Minimal` and `Native` (and Voice Edit / Proactive promotions), with `Clean (D)` always one keystroke away.
 - **Do** offer a one-click **`Try Native (N)`** action right inside the `Looks good` state when Minimal finds no grammar errors — bridging the exact Chinglish pain point.
 - **Do** keep macOS `Proactive` strictly opt-in and on-device only, and dismiss proactive chips immediately on any keystroke.
 
 ### Don't:
-- **Don't** silently auto-replace text without user confirmation, even in Proactive mode.
+- **Don't** silently reset `showDiff` back to `false` on new previews or `Minimal ↔ Native` switches.
+- **Don't** silently auto-replace text without user confirmation, even in Proactive or Voice Edit mode.
 - **Don't** interrupt typing with loading spinners, "Looks good" notifications, or selection mutations in Proactive mode.
 - **Don't** use custom non-system accent colors on native Apple buttons or duplicate the app header as a second hero card.

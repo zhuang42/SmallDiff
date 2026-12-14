@@ -69,6 +69,9 @@ public final class RefineSessionController {
     private var activeRequestID: UUID?
     private var inFlightTask: Task<Void, Never>?
     private var selectionBecameStaleDuringLoad: Bool = false
+    /// INV-01: Inline word diff is visible by default on every new preview (SmallDiff's signature surface),
+    /// preserved across Minimal<->Native switches within a session, and reset to `true` when dismissed.
+    private var preferredShowDiff: Bool = true
 
     public init(client: RefineServiceClient, configManager: ServiceConfigManager) {
         self.client = client
@@ -104,6 +107,7 @@ public final class RefineSessionController {
         let config = configManager.activeConfig
         let resolvedStyle = style ?? config.defaultStyle
         activeStyle = resolvedStyle
+        preferredShowDiff = true
 
         // iOS custom keyboard requires Allow Full Access for networking.
         if !hasFullAccess {
@@ -115,8 +119,8 @@ public final class RefineSessionController {
         return true
     }
 
-    /// Promotes a pre-computed on-device Proactive suggestion directly into the standard preview state
-    /// with 0ms wait and zero redundant model calls, while preserving full staleness and style-switch safety.
+    /// Promotes a pre-computed on-device Proactive or Single-Pass Voice Edit result directly into
+    /// the standard preview state with 0ms wait and inline word diff visible by default (INV-01).
     @discardableResult
     public func presentPrecomputed(
         anchor: SelectionAnchor,
@@ -130,7 +134,8 @@ public final class RefineSessionController {
         }
         invalidateInFlight()
         activeStyle = style
-        state = .preview(anchor: anchor, outcome: outcome, showDiff: false, isSelectionStale: false)
+        preferredShowDiff = true
+        state = .preview(anchor: anchor, outcome: outcome, showDiff: true, isSelectionStale: false)
         return true
     }
 
@@ -202,7 +207,9 @@ public final class RefineSessionController {
               outcome.hasChanges else {
             return
         }
-        state = .preview(anchor: anchor, outcome: outcome, showDiff: !showDiff, isSelectionStale: isStale)
+        let next = !showDiff
+        preferredShowDiff = next
+        state = .preview(anchor: anchor, outcome: outcome, showDiff: next, isSelectionStale: isStale)
     }
 
     /// Retries a retryable failure while keeping the captured anchor intact.
@@ -265,12 +272,14 @@ public final class RefineSessionController {
     /// Guarantees late responses cannot re-open UI or write text.
     public func cancel() {
         invalidateInFlight()
+        preferredShowDiff = true
         state = .idle
     }
 
     /// Called when preview panel closes, app switches away, or iOS keyboard disappears.
     public func dismiss() {
         invalidateInFlight()
+        preferredShowDiff = true
         state = .idle
     }
 
@@ -313,6 +322,7 @@ public final class RefineSessionController {
 
     public func didCompleteReplacement() {
         invalidateInFlight()
+        preferredShowDiff = true
         state = .idle
     }
 
@@ -348,7 +358,7 @@ public final class RefineSessionController {
                     self.state = .preview(
                         anchor: anchor,
                         outcome: outcome,
-                        showDiff: false,
+                        showDiff: self.preferredShowDiff,
                         isSelectionStale: self.selectionBecameStaleDuringLoad
                     )
                 }

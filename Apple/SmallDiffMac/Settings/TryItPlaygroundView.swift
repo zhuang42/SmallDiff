@@ -39,7 +39,7 @@ struct TryItPlaygroundView: View {
         initialDraft: String = "Please help me review this PR when you are convenient.",
         initialStyle: RefineStyle = .native,
         initialOutcome: RefineOutcome? = nil,
-        initialShowDiff: Bool = false,
+        initialShowDiff: Bool = true,
         initialLatencyMs: Int? = nil
     ) {
         self.coordinator = coordinator

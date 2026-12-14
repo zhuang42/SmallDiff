@@ -252,7 +252,11 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         )
         minimalModel.tapRefine()
         try await waitUntil(label: "minimal preview") { !minimalModel.sessionState.isLoading }
-        minimalModel.toggleDiff()
+        if case .preview(_, _, true, false) = minimalModel.sessionState {
+            // INV-01: Inline word diff is already ON by default
+        } else {
+            XCTFail("INV-01: Expected showDiff == true by default for minimal snapshot")
+        }
 
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
