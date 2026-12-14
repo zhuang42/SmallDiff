@@ -15,8 +15,8 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
     }
 
     func testCaptureMacCUJSnapshotsAndAssertGeometryConsistency() throws {
-        // 1 & 2. Floating Refine + Voice Edit Split Pill (Dark & Light)
-        let pill = RefinePillView(onRefine: {}, onVoiceEdit: {})
+        // 1 & 2. Floating Refine Pill (Dark & Light)
+        let pill = RefinePillView(onRefine: {})
             .padding(16)
         _ = try renderMacSnapshot(
             pill,

@@ -140,7 +140,7 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 
 ## Layout
 
-- **Floating Refine + Voice Pill (Passive):** `30pt` tall translucent split capsule (`[ SmallDiffMark Refine | 🎙 ]`), `6pt` near selection.
+- **Floating Refine Pill (Passive):** `30pt` tall translucent single-action capsule (`SmallDiffMark` + `Refine`), `6pt` near selection — zero secondary icon clutter; SayKey Voice is strictly shortcut-driven (`⌥⇧V`).
 - **Floating Preview Popover & Voice HUD:** Fixed `392pt` width (`14pt` padding), `24pt` top header (`Minimal | Native` + `×`, or Voice engine badge + mode), unified inset content well (`minHeight: 78pt`, scroll cap `216pt`), `28pt` single-row action footer (`Clean/Diff [D]` or `Try Native [N]` left; `Cancel` + System Blue `Replace ↩` / `Done ↩` / `Apply Edit ↩` right).
 - **macOS Control Center:** Clean `580×580pt` window, unified 4-tab header (`Status` · `Voice` · `Try It` · `Model`), uniform `16pt` page padding across all tabs, pinned `.bar` footer on `Voice` (`Reset Voice Consents` / `Test & Save`), `11pt` grouped cards, zero bottom clipping.
 - **iOS Companion & Keyboard:** Native `List(.insetGrouped)` with **SayKey** real-time live streaming captions, non-truncating **`Voice Edit`** / `Refine` / `Copy` controls, Personal Lexicon, setup/model config, `44×44pt` touch targets, Voice-First Keyboard Pad (`Tap to Speak · 按键说话`), offline English QWERTY fallback (`ABC`), persistent `Minimal | Native` switch, uniform `144pt` inset preview well (`showDiff == true` by default), and fixed `32pt` footer bar (no iOS Proactive).
@@ -164,7 +164,7 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 - **Inline Word Diff by Default (`INV-01`):** Both `Minimal` and `Native` open directly with inline red-strikethrough deletions and green-highlight insertions inside the single `78pt+` inset well — delivering immediate SmallDiff clarity without a redundant double-stacked "Original" card. Pressing `D` (`Clean`) toggles to clean plain text and back, and switching `Minimal ↔ Native` (`N`) preserves the user's toggle within the session.
 - **Minimal ↔ Native bridge:** When `Minimal` finds no grammar issues, `Looks good` renders inside the same `78pt` inset well with a one-click **`Try Native [N]`** button in the footer.
 
-### SayKey Live Voice HUD (macOS `⌥⇧V` / Split Pill Mic)
+### SayKey Live Voice HUD (macOS Global Shortcut `⌥⇧V`)
 - Non-activating `392pt` glass panel matching `PreviewPopoverView` width 1:1 so **Single-Pass Voice Edit → Word Diff** transitions smoothly with zero horizontal jump.
 - Live dual-channel captions (solid finalized prose + muted italic interim hypothesis), audio level waveform, and explicit `Apply Edit ↩` / `Done ↩` / `Cancel Esc` footer.
 

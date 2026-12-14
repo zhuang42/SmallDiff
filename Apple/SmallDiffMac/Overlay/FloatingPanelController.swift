@@ -430,7 +430,7 @@ final class FloatingPanelController {
         }
     }
 
-    /// Invoked by global shortcut (`Option + Shift + V`), menu bar, or the Pill's Mic button.
+    /// Invoked by global shortcut (`Option + Shift + V`) or menu bar.
     /// - If already recording: finishes & applies (Word Diff preview for voice edit, caret insert for dictation).
     /// - If editable text is selected: launches Single-Pass Voice Editing (`source_text`).
     /// - Otherwise: launches real-time bilingual Live Voice Dictation at the current caret.
@@ -901,33 +901,6 @@ final class FloatingPanelController {
 
     // MARK: - SayKey Live Voice & Single-Pass Voice Editing
 
-    private func triggerVoiceEditFromPill() {
-        let pillFrame = (pillPanel?.isVisible == true) ? pillPanel?.frame : nil
-        let probe = monitor.probeCurrentSelectionSync()
-        guard case .found(let snapshot) = probe else {
-            triggerVoiceFromHotkey()
-            return
-        }
-        guard let voiceRecorder else { return }
-
-        cancelProactiveTimers()
-        proactiveController?.notifyContextChanged()
-        hideProactiveChip()
-        activeProactiveCandidate = nil
-        session.dismiss()
-        hidePreview()
-        hidePill()
-        hideToast()
-
-        lastPillAnchorRect = pillFrame
-        capturedVoiceSnapshot = snapshot
-        capturedVoicePID = snapshot.pid
-        voiceRecorder.requestConsentOrStart(
-            sourceText: snapshot.selectedText,
-            contextSnippet: snapshot.selectedText
-        )
-    }
-
     private func approveVoiceConsent() {
         voiceRecorder?.approveConsentAndStart()
     }
@@ -1124,15 +1097,9 @@ final class FloatingPanelController {
 
     private func showPill(near selectionBounds: CGRect?) {
         if pillPanel == nil {
-            let voiceAction: (() -> Void)? = voiceRecorder == nil ? nil : { [weak self] in
-                self?.triggerVoiceEditFromPill()
+            let view = RefinePillView { [weak self] in
+                self?.triggerRefineFromPill()
             }
-            let view = RefinePillView(
-                onRefine: { [weak self] in
-                    self?.triggerRefineFromPill()
-                },
-                onVoiceEdit: voiceAction
-            )
             let hosting = FirstMouseHostingView(rootView: view)
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize

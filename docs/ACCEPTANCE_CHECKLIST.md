@@ -1,4 +1,4 @@
-# SmallDiff v0.5.1 Release Acceptance Checklist
+# SmallDiff v0.5.2 Release Acceptance Checklist
 
 Use this checklist alongside the checked-in specs ([`docs/specs/PRD.md`](specs/PRD.md), [`docs/specs/ARCHITECTURE.md`](specs/ARCHITECTURE.md), [`docs/specs/INVARIANTS.md`](specs/INVARIANTS.md), and [`DESIGN.md`](../DESIGN.md)) to verify SmallDiff on real hardware (Mac + iPhone).
 
@@ -25,7 +25,7 @@ Use this checklist alongside the checked-in specs ([`docs/specs/PRD.md`](specs/P
 2. **One-Key Google Setup / On-Device Models**:
    - Enter `GEMINI_API_KEY` once in **Control Center → Voice** (or **Model**) and tap **Test & Save**; verify invalid config fails **without** replacing the active working service.
 3. **Inline Word Diff Default (`INV-01`) & `⌘Z` Undo**:
-   - Select `"i loves you"` → click **Refine** (or press `⌥⇧R`) → confirm popover opens **immediately with red strikethrough + green inline diff** (`i`→`I`, `loves`→`love`) without clicking `Diff`.
+   - Select `"i loves you"` → click clean **`Refine`** pill (or press `⌥⇧R`) → confirm popover opens **immediately with red strikethrough + green inline diff** (`i`→`I`, `loves`→`love`) without clicking `Diff`.
    - Press `N` (`Minimal ↔ Native`) → confirm inline diff stays visible; press `D` → confirm toggle to Clean and back to Diff.
    - Press `↩` (`Replace`) → verify ONLY selection changes → press `⌘Z` → verify exact original restored.
    - Select `"I might need another day."` → verify **`Looks good`** with **`Try Native [N]`** bridge and no `Replace` button.
@@ -33,7 +33,7 @@ Use this checklist alongside the checked-in specs ([`docs/specs/PRD.md`](specs/P
    - Focus a password field → verify pill never appears and zero requests fire.
 4. **SayKey Live Dictation & Single-Pass Voice Editing (`⌥⇧V`)**:
    - Press `⌥⇧V` at an empty caret → speak mixed ZH+EN → watch live captions stream in the 392pt glass HUD → press `↩` to insert with `⌘Z` undo.
-   - Highlight a sentence → click the Mic button on `[ Refine | 🎙 ]` (or press `⌥⇧V`) → speak an edit instruction → verify Single-Pass Voice Edit promotes straight into inline Word Diff (`showDiff == true`) → confirm `Replace ↩` and `⌘Z` undo.
+   - Highlight a sentence → press `⌥⇧V` → speak an edit instruction → verify Single-Pass Voice Edit promotes straight into inline Word Diff (`showDiff == true`) → confirm `Replace ↩` and `⌘Z` undo.
 
 ## 3. Real iPhone Verification (Notes & Messages Draft)
 1. Generate Xcode project (`cd Apple && xcodegen generate`), assign your unique Bundle ID / App Group and Apple Development Team to `SmallDiffiOS` and `SmallDiffKeyboard`, and install to iPhone.

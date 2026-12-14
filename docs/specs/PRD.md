@@ -15,7 +15,7 @@ Users highlight English text inside their active editor, review a clear word-lev
 
 | Platform | Entrypoint | Primary Acceptance Environments |
 |---|---|---|
-| **macOS** (`SmallDiffMac`) | Menu bar app (`NSStatusItem`, `LSUIElement`). Highlight text → floating split pill `[ Refine \| 🎙 ]` near selection, or global hotkeys `⌥⇧R` (Refine / current sentence) & `⌥⇧V` (SayKey Live Voice / Voice Edit). | TextEdit (plain text), Chrome `<textarea>`, Chromium/Electron editors |
+| **macOS** (`SmallDiffMac`) | Menu bar app (`NSStatusItem`, `LSUIElement`). Highlight text → clean floating `[ Refine ]` pill near selection, or global hotkeys `⌥⇧R` (Refine / current sentence) & `⌥⇧V` (SayKey Live Voice / Voice Edit). | TextEdit (plain text), Chrome `<textarea>`, Chromium/Electron editors |
 | **iOS** (`SmallDiffiOS` + `SmallDiffKeyboard`) | Companion app for live voice dictation, single-pass **Voice Edit**, Action Button / Shortcuts (`Dictate with SayKey`), and model/lexicon setup. Custom Keyboard Extension provides Voice-First Pad + in-keyboard Refine + offline English QWERTY fallback. | Apple Notes, Messages draft |
 
 - macOS first run guides Accessibility and Microphone permissions.
@@ -63,7 +63,7 @@ Users highlight English text inside their active editor, review a clear word-lev
    - Supports up to 1,000 zero-extra-cost Personal Lexicon terms (`custom_vocabulary`), including only terms with `allowCloud == true` plus privacy-safe identifier tokens extracted locally.
    - Automatically falls back to Zero Data Retention unary batch transcription (`gemini-transcribe-1`, `store: false, background: false`) if WebSockets are blocked.
 2. **Single-Pass Voice Editing (`source_text`)**
-   - When text is highlighted on macOS (`⌥⇧V` or pill mic) or drafted on iOS (**Voice Edit**), passes the selected text (≤ 64 KiB) via `source_text` in `SMART` mode.
+   - When text is highlighted on macOS (press `⌥⇧V`) or drafted on iOS (**Voice Edit**), passes the selected text (≤ 64 KiB) via `source_text` in `SMART` mode.
    - Spoken instructions (e.g., *"把时间改成明天下午三点半，顺便语气客气一点"*) return the complete updated text in a single pass and promote straight into SmallDiff's inline Word Diff preview (`showDiff == true`) for confirmed replacement with `⌘Z` undo.
 3. **iOS Keyboard Voice-First + App Review 4.4.1 Compliance**
    - Default view offers Voice-First Pad + 90-second single-use UUID draft handoff (`Insert at Cursor`) + in-keyboard Refine.

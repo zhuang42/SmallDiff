@@ -16,7 +16,7 @@ Paste a single `GEMINI_API_KEY` (`AIza…`) in either **Voice Settings** or **Mo
 1. Grant **Accessibility** and **Microphone** permissions when prompted.
 2. Open **SmallDiff → Voice** to verify your Gemini API key and add Personal Lexicon terms (up to 1,000 names, projects, and code terms at zero extra Gemini token cost).
 3. **Live Dictation at Cursor**: Press **`⌥⇧V`** in any editable app, speak mixed Chinese + English while watching live captions stream in the glass HUD, and press **`↩`** (or **`⌥⇧V`**) to insert cleanly at the caret with native **`⌘Z`** undo.
-4. **Single-Pass Voice Editing**: Highlight any text in TextEdit, Chrome, or Antigravity, click the **Mic** icon on the floating `[ Refine | 🎙 ]` pill (or press **`⌥⇧V`**), and speak an instruction such as *"把周二改成周三，顺便语气更客气一点"*. SmallDiff opens the Word Diff preview so you confirm before replacing in-place.
+4. **Single-Pass Voice Editing**: Highlight any text in TextEdit, Chrome, or Electron editors, press **`⌥⇧V`**, and speak an instruction such as *"把周二改成周三，顺便语气更客气一点"*. SmallDiff opens the inline Word Diff preview so you confirm before replacing in-place.
 
 ### On iPhone (`SmallDiffiOS` + `SmallDiffKeyboard`)
 1. Build and sign both `SmallDiffiOS` and `SmallDiffKeyboard` with your Apple Development Team (shared App Group `group.com.smalldiff.shared` and Keychain access group).
