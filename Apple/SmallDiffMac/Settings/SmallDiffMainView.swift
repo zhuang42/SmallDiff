@@ -365,7 +365,7 @@ struct SmallDiffMainView: View {
                 ))
                 .toggleStyle(.switch)
                 .labelsHidden()
-                .disabled(!coordinator.isActiveEndpointLocal)
+                .disabled(!coordinator.isActiveEndpointLocal || !coordinator.isEnabled)
             }
 
             Divider()

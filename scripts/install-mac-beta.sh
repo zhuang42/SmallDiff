@@ -89,7 +89,7 @@ if pgrep -x SmallDiff >/dev/null 2>&1; then
   echo "• Look for the SmallDiff icon in your menu bar (or press Option+Shift+R after selecting text)."
   echo "• If a MacBook notch hides crowded menu bar icons, open SmallDiff from Spotlight or /Applications to bring up its Control Center."
   if [[ -z "$LOCAL_IDENTITY" && "$IS_UPGRADE" -eq 1 ]]; then
-    echo "• Because this beta is ad-hoc signed, click 'Request Access' once in SmallDiff to re-approve the updated build."
+    echo "• Because this beta is ad-hoc signed, click 'Enable Accessibility' once in SmallDiff to re-approve the updated build."
   fi
 else
   echo ""

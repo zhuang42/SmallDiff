@@ -180,6 +180,105 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertEqual(DiffAttributedText.logicalEditCount(segments: segments), 3)
     }
 
+    func testProactiveEndToEndSentenceExtractPromoteReplaceAndCmdZUndoInRealNSTextView() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 220),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
+        textView.allowsUndo = true
+        window.contentView = textView
+        window.makeFirstResponder(textView)
+
+        let prefix = "Prefix paragraph.\n"
+        let targetSentence = "Please help me review this PR when you are convenient."
+        let initialFullText = prefix + targetSentence
+        textView.string = initialFullText
+        textView.undoManager?.removeAllActions()
+
+        // Caret sits at the end of the sentence with length == 0 (NO manual selection!).
+        let caretAtEnd = NSRange(location: (initialFullText as NSString).length, length: 0)
+        textView.setSelectedRange(caretAtEnd)
+
+        let revisedSentence = "Could you take a look at this PR when you get a chance?"
+        let client = StaticMockClient(revised: revisedSentence)
+        var config = ServiceConfig.macOSDefault
+        config.defaultStyle = .native
+        config.proactiveEnabled = true
+        let configManager = ServiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: InMemorySecretStore(),
+            defaultConfig: config,
+            client: client
+        )
+        let proactive = ProactiveSuggestionController(client: client, configManager: configManager)
+        let session = RefineSessionController(client: client, configManager: configManager)
+
+        // 1. Read-only extraction & silent background evaluation (MUST NOT alter caret or document!).
+        let extracted = try XCTUnwrap(SentenceExtractor.extractSentence(in: textView.string, caretUTF16Offset: caretAtEnd.location))
+        XCTAssertEqual(extracted.text, targetSentence)
+        let candidateAnchor = SelectionAnchor(
+            sourceID: "TextEdit:proactive-appkit",
+            selectedText: extracted.text,
+            rangeLocation: extracted.locationUTF16,
+            rangeLength: extracted.lengthUTF16,
+            contextDigest: SelectionAnchor.localDigest(textView.string)
+        )
+
+        XCTAssertTrue(proactive.evaluateCandidate(
+            anchor: candidateAnchor,
+            bundleIdentifier: "com.apple.TextEdit",
+            isSecureField: false,
+            isLowPowerMode: false,
+            elapsedIdleMs: ProactiveTimings.sentenceEndDelayMs
+        ))
+        try await waitUntil { proactive.state.isVisible }
+
+        // Document and caret MUST remain 100% untouched while chip floats!
+        XCTAssertEqual(textView.string, initialFullText)
+        XCTAssertEqual(textView.selectedRange(), caretAtEnd)
+
+        // 2. User clicks Proactive Chip -> highlight exact sentence & promote to Preview at 0ms.
+        let sentenceRange = NSRange(location: extracted.locationUTF16, length: extracted.lengthUTF16)
+        textView.setSelectedRange(sentenceRange)
+        let ready = try XCTUnwrap(proactive.consumeReadySuggestion())
+        XCTAssertTrue(session.presentPrecomputed(
+            anchor: candidateAnchor,
+            outcome: ready.outcome,
+            style: ready.style,
+            isSecureField: false
+        ))
+        XCTAssertTrue(session.state.canReplace)
+
+        // 3. User presses Return (Replace) -> ONLY that sentence updates; surrounding paragraph intact.
+        let prep = session.prepareReplacement(currentAnchor: candidateAnchor)
+        guard case .success(let replacement) = prep else {
+            return XCTFail("Expected replacement, got \(prep)")
+        }
+        try MacTextReplacer.replaceInTextView(
+            textView,
+            expectedRange: sentenceRange,
+            expectedSelectedText: targetSentence,
+            with: replacement
+        )
+        proactive.rememberAcceptedRevision(
+            sourceID: candidateAnchor.sourceID,
+            revisedText: replacement,
+            style: session.activeStyle
+        )
+        session.didCompleteReplacement()
+
+        XCTAssertEqual(textView.string, prefix + revisedSentence)
+        XCTAssertEqual(session.state, .idle)
+
+        // 4. Native Cmd+Z Undo cleanly restores exact original sentence.
+        XCTAssertTrue(textView.undoManager?.canUndo == true)
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.string, initialFullText)
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

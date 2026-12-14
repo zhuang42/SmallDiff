@@ -201,6 +201,12 @@ public final class ProactiveSuggestionController {
         return suggestion
     }
 
+    /// Records the one-way hash of an accepted revision so Proactive never re-analyzes text SmallDiff just inserted.
+    public func rememberAcceptedRevision(sourceID: String, revisedText: String, style: RefineStyle) {
+        let syntheticAnchor = SelectionAnchor(sourceID: sourceID, selectedText: revisedText)
+        rememberDigest(makeDedupeKey(anchor: syntheticAnchor, style: style))
+    }
+
     public func resetHistory() {
         cancelAndClear()
         seenDigestsOrder.removeAll()

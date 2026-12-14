@@ -359,7 +359,9 @@ final class SmallDiffMacAppDelegate: NSObject, NSApplicationDelegate {
             let provider = coordinator.activeConfig.provider.rawValue
             let model = coordinator.activeConfig.modelName
             let hasIcon = NSApp.applicationIconImage != nil
-            print("SMOKE_TEST_RESULT statusItemReady=\(ready) hasAppIcon=\(hasIcon) provider=\(provider) model=\(model)")
+            let version = coordinator.appVersion
+            let proactiveEnabled = coordinator.activeConfig.proactiveEnabled
+            print("SMOKE_TEST_RESULT statusItemReady=\(ready) hasAppIcon=\(hasIcon) version=\(version) proactiveEnabled=\(proactiveEnabled) provider=\(provider) model=\(model)")
             fflush(stdout)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 exit(ready ? 0 : 1)

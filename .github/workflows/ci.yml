@@ -129,6 +129,8 @@ jobs:
           echo "$SMOKE_OUT"
           echo "$SMOKE_OUT" | grep -q "statusItemReady=true"
           echo "$SMOKE_OUT" | grep -q "hasAppIcon=true"
+          echo "$SMOKE_OUT" | grep -q "version=0.3.0"
+          echo "$SMOKE_OUT" | grep -q "proactiveEnabled=false"
 
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" dist/SmallDiff-macOS-beta.zip

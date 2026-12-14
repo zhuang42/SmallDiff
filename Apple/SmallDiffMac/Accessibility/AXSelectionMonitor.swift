@@ -14,6 +14,7 @@ struct MacSelectionSnapshot {
     let valueDigest: String?
     let selectionBoundsAppKit: CGRect?
     let wasAutoSelectedSentence: Bool
+    let originalCaretRange: CFRange?
 
     init(
         pid: pid_t,
@@ -24,7 +25,8 @@ struct MacSelectionSnapshot {
         selectedText: String,
         valueDigest: String?,
         selectionBoundsAppKit: CGRect?,
-        wasAutoSelectedSentence: Bool = false
+        wasAutoSelectedSentence: Bool = false,
+        originalCaretRange: CFRange? = nil
     ) {
         self.pid = pid
         self.bundleIdentifier = bundleIdentifier
@@ -35,6 +37,7 @@ struct MacSelectionSnapshot {
         self.valueDigest = valueDigest
         self.selectionBoundsAppKit = selectionBoundsAppKit
         self.wasAutoSelectedSentence = wasAutoSelectedSentence
+        self.originalCaretRange = originalCaretRange
     }
 
     func toAnchor() -> SelectionAnchor {
@@ -178,10 +181,30 @@ final class AXSelectionMonitor {
         }
     }
 
+    private static let nonTypingKeyCodes: Set<Int> = [
+        kVK_Escape,
+        kVK_Return,
+        kVK_ANSI_KeypadEnter,
+        kVK_Tab,
+        kVK_LeftArrow,
+        kVK_RightArrow,
+        kVK_UpArrow,
+        kVK_DownArrow,
+        kVK_Home,
+        kVK_End,
+        kVK_PageUp,
+        kVK_PageDown,
+        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
+        kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12
+    ]
+
     var onSnapshotChanged: ((MacSelectionSnapshot?) -> Void)?
-    /// Fired on non-modifier keyDown/keyUp for Proactive pause timing & instant chip dismissal.
-    /// Passes `(isKeyDown, isDeletionKey)` ONLY — never inspects or buffers typed characters.
-    var onKeystrokeActivity: ((Bool, Bool) -> Void)?
+    /// Fired on keyDown/keyUp for Proactive pause timing & instant chip dismissal.
+    /// Passes `(isKeyDown, isDeletionKey, shouldArmPause)` ONLY — never inspects or buffers typed characters.
+    var onKeystrokeActivity: ((Bool, Bool, Bool) -> Void)?
+    /// Fired when `kAXValueChangedNotification` arrives from an editable text control (Accessibility-only;
+    /// covers IME, macOS Dictation, and environments where global keyUp events are unavailable).
+    var onDocumentValueChanged: (() -> Void)?
 
     private let axQueue = DispatchQueue(label: "com.smalldiff.ax.monitor", qos: .userInteractive)
     private var workspaceObserver: NSObjectProtocol?
@@ -228,19 +251,19 @@ final class AXSelectionMonitor {
             self?.scheduleRefresh(delayMilliseconds: 65)
         }
         keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            let mods = event.modifierFlags.intersection([.command, .control, .option])
-            if !mods.isEmpty { return }
             let code = Int(event.keyCode)
             let isDelete = (code == kVK_Delete || code == kVK_ForwardDelete)
-            self?.onKeystrokeActivity?(true, isDelete)
+            // Dismiss any floating proactive chip immediately on ANY keyDown (including Esc, Arrows, Return, Cmd+...).
+            self?.onKeystrokeActivity?(true, isDelete, false)
         }
         keyUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp]) { [weak self] event in
             self?.scheduleRefresh(delayMilliseconds: 85)
             let mods = event.modifierFlags.intersection([.command, .control, .option])
             if !mods.isEmpty { return }
             let code = Int(event.keyCode)
+            if Self.nonTypingKeyCodes.contains(code) { return }
             let isDelete = (code == kVK_Delete || code == kVK_ForwardDelete)
-            self?.onKeystrokeActivity?(false, isDelete)
+            self?.onKeystrokeActivity?(false, isDelete, true)
         }
 
         // Lightweight fallback poll catches web/Electron editors that don't emit AXSelectedTextChanged reliably.
@@ -377,7 +400,8 @@ final class AXSelectionMonitor {
                 selectedText: liveSnapshot.selectedText,
                 valueDigest: liveSnapshot.valueDigest,
                 selectionBoundsAppKit: liveSnapshot.selectionBoundsAppKit,
-                wasAutoSelectedSentence: true
+                wasAutoSelectedSentence: true,
+                originalCaretRange: caretRange
             )
         )
     }
@@ -516,8 +540,39 @@ final class AXSelectionMonitor {
                 selectedText: liveSnapshot.selectedText,
                 valueDigest: liveSnapshot.valueDigest,
                 selectionBoundsAppKit: liveSnapshot.selectionBoundsAppKit,
-                wasAutoSelectedSentence: true
+                wasAutoSelectedSentence: true,
+                originalCaretRange: liveCaret
             )
+        }
+    }
+
+    /// Safely restores the user's pre-selection caret when they cancel (Esc / Cancel) a popover that
+    /// auto-selected the current sentence (via Proactive chip or `⌥⇧R`), preventing the next keystroke
+    /// from accidentally overwriting the highlighted sentence. Verifies document & selection still match.
+    @MainActor
+    func restoreCaretAfterAutoSelectCancelSync(_ snapshot: MacSelectionSnapshot) {
+        guard snapshot.wasAutoSelectedSentence,
+              var restoreRange = snapshot.originalCaretRange else {
+            return
+        }
+        let context = ProbeContext.captureCurrent()
+        axQueue.sync {
+            guard AccessibilityPermissions.isTrusted(prompt: false),
+                  !context.isSecureEventInput,
+                  context.frontmostPID == snapshot.pid,
+                  let liveElement = copyFocusedElement(for: snapshot.pid),
+                  CFEqual(liveElement, snapshot.element),
+                  !isSecureTextElement(liveElement),
+                  let liveRange = Self.copyRangeAttribute(liveElement, attribute: kAXSelectedTextRangeAttribute as CFString),
+                  liveRange.location == snapshot.selectedRange?.location,
+                  liveRange.length == snapshot.selectedRange?.length,
+                  let liveValue = Self.copyStringAttribute(liveElement, attribute: kAXValueAttribute as CFString),
+                  SelectionAnchor.localDigest(liveValue) == snapshot.valueDigest else {
+                return
+            }
+            if let axRestore = AXValueCreate(.cfRange, &restoreRange) {
+                AXUIElementSetAttributeValue(liveElement, kAXSelectedTextRangeAttribute as CFString, axRestore)
+            }
         }
     }
 
@@ -548,10 +603,13 @@ final class AXSelectionMonitor {
 
     private func attachObserver(to pid: pid_t) {
         var observer: AXObserver?
-        let callback: AXObserverCallback = { _, _, _, refcon in
+        let callback: AXObserverCallback = { _, element, notification, refcon in
             guard let refcon else { return }
             let monitor = Unmanaged<AXSelectionMonitor>.fromOpaque(refcon).takeUnretainedValue()
             monitor.scheduleRefresh(delayMilliseconds: 45)
+            if (notification as String) == (kAXValueChangedNotification as String) {
+                monitor.handleValueChangedNotification(element: element)
+            }
         }
 
         let err = AXObserverCreate(pid, callback, &observer)
@@ -573,6 +631,30 @@ final class AXSelectionMonitor {
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         currentObserver = observer
         currentObservedPID = pid
+    }
+
+    private func handleValueChangedNotification(element: AXUIElement) {
+        axQueue.async { [weak self] in
+            guard let self, self.isStarted else { return }
+            let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+            // Ignore scrollbars, sliders, progress indicators, and non-editable chrome.
+            guard !Self.isNonTextRole(role),
+                  !self.isSecureTextElement(element),
+                  self.isEditableElement(element, role: role) else {
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.onDocumentValueChanged?()
+            }
+        }
+    }
+
+    private static func isNonTextRole(_ role: String) -> Bool {
+        role == (kAXScrollBarRole as String)
+            || role == (kAXSliderRole as String)
+            || role == (kAXProgressIndicatorRole as String)
+            || role == (kAXValueIndicatorRole as String)
+            || role == (kAXStaticTextRole as String)
     }
 
     private func detachObserver() {

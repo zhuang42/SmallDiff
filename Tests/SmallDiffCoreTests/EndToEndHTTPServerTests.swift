@@ -279,6 +279,106 @@ final class EndToEndHTTPServerTests: XCTestCase {
         XCTAssertEqual(controller.state, .idle)
     }
 
+    func testProactiveFullPipelineOverRealLoopbackOllamaHTTPServer() async throws {
+        let server = try LoopbackTestHTTPServer { req in
+            if req.path == "/api/tags" {
+                return .init(body: #"{"models":[{"name":"gemma4:e4b"}]}"#)
+            }
+            if req.path == "/api/chat" {
+                return .init(
+                    body: #"{"message":{"role":"assistant","content":"{\"status\":\"changed\",\"text\":\"Could you take a look at this PR when you get a chance?\"}"}}"#
+                )
+            }
+            return .init(statusCode: 404, body: "Not found")
+        }
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let storage = InMemoryConfigStorage()
+        let secrets = InMemorySecretStore()
+        let client = LLMClient(transport: URLSessionHTTPTransport())
+        let config = ServiceConfig(
+            provider: .ollama,
+            baseURLString: "http://127.0.0.1:\(port)",
+            modelName: "gemma4:e4b",
+            timeoutSeconds: 5,
+            defaultStyle: .native,
+            proactiveEnabled: true
+        )
+        let configManager = ServiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: config,
+            client: client
+        )
+
+        // Multi-paragraph document with surrounding private text that MUST NEVER be sent over HTTP.
+        let fullDoc = "SECRET_BEFORE_CONTEXT\nPlease help me review this PR when you are convenient.\nSECRET_AFTER_CONTEXT"
+        let sentenceStart = (fullDoc as NSString).range(of: "Please help me review this PR when you are convenient.")
+        let caretAtEnd = sentenceStart.location + sentenceStart.length
+        let extracted = try XCTUnwrap(SentenceExtractor.extractSentence(in: fullDoc, caretUTF16Offset: caretAtEnd))
+        XCTAssertEqual(extracted.text, "Please help me review this PR when you are convenient.")
+
+        let anchor = SelectionAnchor(
+            sourceID: "TextEdit:proactive-e2e",
+            selectedText: extracted.text,
+            rangeLocation: extracted.locationUTF16,
+            rangeLength: extracted.lengthUTF16,
+            contextDigest: SelectionAnchor.localDigest(fullDoc)
+        )
+
+        let proactive = ProactiveSuggestionController(client: client, configManager: configManager)
+        XCTAssertTrue(proactive.evaluateCandidate(
+            anchor: anchor,
+            bundleIdentifier: "com.apple.TextEdit",
+            isSecureField: false,
+            isLowPowerMode: false,
+            elapsedIdleMs: ProactiveTimings.sentenceEndDelayMs
+        ))
+        // Must remain silently .idle while live TCP request runs.
+        XCTAssertEqual(proactive.state, .idle)
+
+        try await waitUntil { proactive.state.isVisible }
+        let chatRequests = server.capturedRequests.filter { $0.path == "/api/chat" }
+        XCTAssertEqual(chatRequests.count, 1)
+        let payloadBody = try XCTUnwrap(chatRequests.first?.body)
+        XCTAssertTrue(payloadBody.contains("Please help me review this PR when you are convenient."))
+        XCTAssertFalse(payloadBody.contains("SECRET_BEFORE_CONTEXT"), "Surrounding prefix text must never leave the device")
+        XCTAssertFalse(payloadBody.contains("SECRET_AFTER_CONTEXT"), "Surrounding suffix text must never leave the device")
+
+        // Promote ready suggestion into RefineSessionController at 0ms with ZERO extra HTTP requests.
+        let session = RefineSessionController(client: client, configManager: configManager)
+        let ready = try XCTUnwrap(proactive.consumeReadySuggestion())
+        XCTAssertTrue(session.presentPrecomputed(
+            anchor: ready.anchor,
+            outcome: ready.outcome,
+            style: ready.style,
+            isSecureField: false
+        ))
+        XCTAssertEqual(server.capturedRequests.filter { $0.path == "/api/chat" }.count, 1)
+        let prep = session.prepareReplacement(currentAnchor: anchor)
+        XCTAssertEqual(prep, .success("Could you take a look at this PR when you get a chance?"))
+
+        // Post-replace anti-loop: accepted revision hash must prevent re-sending the freshly inserted sentence.
+        proactive.rememberAcceptedRevision(
+            sourceID: anchor.sourceID,
+            revisedText: "Could you take a look at this PR when you get a chance?",
+            style: .native
+        )
+        let postReplaceAnchor = SelectionAnchor(
+            sourceID: anchor.sourceID,
+            selectedText: "Could you take a look at this PR when you get a chance?"
+        )
+        XCTAssertFalse(proactive.evaluateCandidate(
+            anchor: postReplaceAnchor,
+            bundleIdentifier: "com.apple.TextEdit",
+            isSecureField: false,
+            isLowPowerMode: false,
+            elapsedIdleMs: ProactiveTimings.sentenceEndDelayMs
+        ))
+        XCTAssertEqual(server.capturedRequests.filter { $0.path == "/api/chat" }.count, 1)
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

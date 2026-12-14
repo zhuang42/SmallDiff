@@ -309,6 +309,7 @@ final class FloatingPanelController {
     // Proactive pause tracking (timing metadata only — zero keylogging)
     private var keystrokeGeneration: UInt64 = 0
     private var lastDeletionTimestamp: Date?
+    private var suppressProactiveUntil: Date?
     private var sentenceEndTimer: DispatchWorkItem?
     private var idlePauseTimer: DispatchWorkItem?
     private var activeProactiveCandidate: MacProactiveCandidate?
@@ -344,9 +345,18 @@ final class FloatingPanelController {
         self.monitor.onSnapshotChanged = { [weak self] snapshot in
             self?.handleSelectionSnapshot(snapshot)
         }
-        self.monitor.onKeystrokeActivity = { [weak self] isKeyDown, isDeletion in
+        self.monitor.onKeystrokeActivity = { [weak self] isKeyDown, isDeletion, shouldArmPause in
             Task { @MainActor [weak self] in
-                self?.handleKeystrokeActivity(isKeyDown: isKeyDown, isDeletion: isDeletion)
+                self?.handleKeystrokeActivity(
+                    isKeyDown: isKeyDown,
+                    isDeletion: isDeletion,
+                    shouldArmPause: shouldArmPause
+                )
+            }
+        }
+        self.monitor.onDocumentValueChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleDocumentValueChanged()
             }
         }
     }
@@ -476,7 +486,7 @@ final class FloatingPanelController {
         showPill(near: snapshot.selectionBoundsAppKit)
     }
 
-    private func handleKeystrokeActivity(isKeyDown: Bool, isDeletion: Bool) {
+    private func handleKeystrokeActivity(isKeyDown: Bool, isDeletion: Bool, shouldArmPause: Bool) {
         keystrokeGeneration &+= 1
         if isDeletion {
             lastDeletionTimestamp = Date()
@@ -493,14 +503,40 @@ final class FloatingPanelController {
         }
 
         guard !isKeyDown,
-              proactiveController != nil,
-              isProactiveEnabledProvider(),
-              !session.state.isVisible,
-              latestSnapshot == nil else {
+              shouldArmPause,
+              canArmProactiveTimers() else {
             return
         }
 
         scheduleProactivePauseChecks(generation: keystrokeGeneration)
+    }
+
+    private func handleDocumentValueChanged() {
+        // Ignore value-change echoes caused by SmallDiff's own verified Cmd+V replacement.
+        if let suppressUntil = suppressProactiveUntil, Date() < suppressUntil {
+            return
+        }
+
+        keystrokeGeneration &+= 1
+        cancelProactiveTimers()
+        if proactiveController?.state.isVisible == true {
+            proactiveController?.notifyUserTyped()
+            hideProactiveChip()
+            activeProactiveCandidate = nil
+        }
+
+        guard canArmProactiveTimers() else { return }
+        scheduleProactivePauseChecks(generation: keystrokeGeneration)
+    }
+
+    private func canArmProactiveTimers() -> Bool {
+        if let suppressUntil = suppressProactiveUntil, Date() < suppressUntil {
+            return false
+        }
+        return proactiveController != nil
+            && isProactiveEnabledProvider()
+            && !session.state.isVisible
+            && latestSnapshot == nil
     }
 
     private func scheduleProactivePauseChecks(generation: UInt64) {
@@ -530,9 +566,7 @@ final class FloatingPanelController {
     private func runProactiveProbe(expectedGeneration: UInt64, elapsedIdleMs: Int) {
         guard expectedGeneration == keystrokeGeneration,
               let proactiveController,
-              isProactiveEnabledProvider(),
-              !session.state.isVisible,
-              latestSnapshot == nil,
+              canArmProactiveTimers(),
               !proactiveController.state.isVisible else {
             return
         }
@@ -593,7 +627,7 @@ final class FloatingPanelController {
     }
 
     @discardableResult
-    private func activateProactiveSuggestion() -> Bool {
+    private func activateProactiveSuggestion(showStaleToastOnFailure: Bool = false) -> Bool {
         guard let proactiveController,
               proactiveController.state.isVisible,
               let candidate = activeProactiveCandidate else {
@@ -609,6 +643,9 @@ final class FloatingPanelController {
         cancelProactiveTimers()
 
         guard let liveSnapshot = monitor.selectProactiveCandidateSync(candidate) else {
+            if showStaleToastOnFailure {
+                showToast("Text changed — keep typing or press ⌥⇧R to refine.")
+            }
             return false
         }
 
@@ -638,7 +675,7 @@ final class FloatingPanelController {
         let view = ProactiveChipView(
             previewText: previewText,
             onInspect: { [weak self] in
-                _ = self?.activateProactiveSuggestion()
+                _ = self?.activateProactiveSuggestion(showStaleToastOnFailure: true)
             },
             onDismiss: { [weak self] in
                 self?.dismissProactiveSuggestion()
@@ -728,6 +765,13 @@ final class FloatingPanelController {
                 with: revisedText,
                 captureLiveSnapshot: { live }
             )
+            proactiveController?.rememberAcceptedRevision(
+                sourceID: expected.toAnchor().sourceID,
+                revisedText: revisedText,
+                style: session.activeStyle
+            )
+            suppressProactiveUntil = Date().addingTimeInterval(1.5)
+            cancelProactiveTimers()
             latestSnapshot = nil
             capturedSnapshot = nil
             session.didCompleteReplacement()
@@ -765,8 +809,14 @@ final class FloatingPanelController {
     }
 
     private func cancelSession() {
-        session.cancel()
+        let previous = capturedSnapshot
         capturedSnapshot = nil
+        if let previous, previous.wasAutoSelectedSentence {
+            // Restore the user's pre-selection caret so pressing a key next resumes typing instead of overwriting the sentence.
+            latestSnapshot = nil
+            monitor.restoreCaretAfterAutoSelectCancelSync(previous)
+        }
+        session.cancel()
         hidePreview()
     }
 
