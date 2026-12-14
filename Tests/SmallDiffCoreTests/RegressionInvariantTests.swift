@@ -165,8 +165,9 @@ final class RegressionInvariantTests: XCTestCase {
         let voiceManager = VoiceConfigManager(
             storage: storage,
             secretStore: secrets,
-            defaultConfig: VoiceServicePreset.geminiLive1.config
+            defaultConfig: .macOSDefault
         )
+        XCTAssertEqual(voiceManager.activeConfig.engine, .geminiLive)
         XCTAssertNil(
             voiceManager.effectiveAPIKey(),
             "INV-07 VIOLATION: OpenAI key must never be sent to Google Gemini Voice"
