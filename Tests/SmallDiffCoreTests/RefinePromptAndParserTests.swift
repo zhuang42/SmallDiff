@@ -85,4 +85,18 @@ final class RefinePromptAndParserTests: XCTestCase {
         }
         XCTAssertEqual(revised, "I’ll probably miss standup today.")
     }
+
+    func testParserPreservesRealRevisionAndTextFirstJSON() throws {
+        let rawTextFirst = #"{"text":"I love you!","status":"changed"}"#
+        let outcome = try RefineResponseParser.parse(rawContent: rawTextFirst, originalText: "i loves you !")
+        guard case .refined(_, let revised, _) = outcome else {
+            return XCTFail("Expected .refined outcome")
+        }
+        XCTAssertEqual(revised, "I love you!")
+
+        // If a small model puts a real correction in `text` but accidentally emits `looks_good`, honor the fix.
+        let conflicting = #"{"text":"I love you","status":"looks_good"}"#
+        let fixedOutcome = try RefineResponseParser.parse(rawContent: conflicting, originalText: "i loves you")
+        XCTAssertEqual(fixedOutcome.revisedText, "I love you")
+    }
 }

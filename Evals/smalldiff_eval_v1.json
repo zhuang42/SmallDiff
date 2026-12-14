@@ -99,6 +99,30 @@
       "maxWordChangeRatio": 0.35
     },
     {
+      "id": "min_09_short_agreement_lowercase_i",
+      "category": "minimal_must_fix",
+      "style": "minimal",
+      "input": "i loves you",
+      "expectedAction": "changed",
+      "referenceOutputs": ["I love you", "I love you."],
+      "mustPreserveSubstrings": ["you"],
+      "mustNotContain": ["loves"],
+      "mustContainAnyOf": ["I love"],
+      "maxWordChangeRatio": 0.85
+    },
+    {
+      "id": "min_10_short_agreement_punct_space",
+      "category": "minimal_must_fix",
+      "style": "minimal",
+      "input": "i loves you !",
+      "expectedAction": "changed",
+      "referenceOutputs": ["I love you!"],
+      "mustPreserveSubstrings": ["!"],
+      "mustNotContain": ["loves", " !"],
+      "mustContainAnyOf": ["I love you!"],
+      "maxWordChangeRatio": 0.85
+    },
+    {
       "id": "lg_01_minimal_hedged",
       "category": "must_be_looks_good",
       "style": "minimal",

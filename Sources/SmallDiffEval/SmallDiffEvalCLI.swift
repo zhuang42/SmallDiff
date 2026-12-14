@@ -7,10 +7,7 @@ import FoundationModels
 @available(macOS 26.0, *)
 @Generable
 private struct EvalAppleRefineDraft {
-    @Guide(description: "True if the text already needs no edits; false if edits were made.")
-    var looksGood: Bool
-
-    @Guide(description: "Complete revised English text following the system instructions when looksGood is false. Leave empty when looksGood is true.")
+    @Guide(description: "Complete proofread English text with all grammar, spelling, capitalization, and agreement errors fixed. Copy the input verbatim only when it has zero errors.")
     var revisedText: String
 }
 
@@ -32,7 +29,7 @@ private final class AppleEvalClient: @unchecked Sendable {
             options: options
         )
         return try RefineResponseParser.buildOutcome(
-            looksGood: response.content.looksGood,
+            looksGood: false,
             revisedText: response.content.revisedText,
             originalText: selectedText
         )

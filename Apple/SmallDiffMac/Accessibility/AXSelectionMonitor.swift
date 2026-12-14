@@ -41,34 +41,40 @@ struct MacSelectionSnapshot {
     }
 
     func toAnchor() -> SelectionAnchor {
-        let contextKey: String?
-        if let valueDigest, let markerRangeHash {
-            contextKey = "\(valueDigest)#m\(markerRangeHash)"
-        } else if let valueDigest {
-            contextKey = valueDigest
-        } else if let markerRangeHash {
-            contextKey = "m\(markerRangeHash)"
+        // Use a stable source identity: when `valueDigest` is available, `pid + bundleID` avoids
+        // false "Selection changed" banners caused by Chromium/Electron regenerating transient
+        // AXUIElement / AXTextMarkerRange handles on every AX poll while `valueDigest + selectedRange + selectedText`
+        // strictly verifies the exact input content and selection.
+        let stableSourceID: String
+        if valueDigest != nil, let bundleIdentifier, !bundleIdentifier.isEmpty {
+            stableSourceID = "\(pid):\(bundleIdentifier)"
         } else {
-            contextKey = nil
+            stableSourceID = "\(pid):\(CFHash(element))"
         }
 
         return SelectionAnchor(
-            sourceID: "\(pid):\(CFHash(element))",
+            sourceID: stableSourceID,
             selectedText: selectedText,
             rangeLocation: selectedRange?.location,
             rangeLength: selectedRange?.length,
-            contextDigest: contextKey
+            contextDigest: valueDigest
         )
     }
 
     func matchesElementAndSelection(_ other: MacSelectionSnapshot) -> Bool {
-        pid == other.pid
-            && CFEqual(element, other.element)
-            && selectedRange?.location == other.selectedRange?.location
-            && selectedRange?.length == other.selectedRange?.length
-            && markerRangeHash == other.markerRangeHash
-            && selectedText == other.selectedText
-            && valueDigest == other.valueDigest
+        guard pid == other.pid,
+              selectedRange?.location == other.selectedRange?.location,
+              selectedRange?.length == other.selectedRange?.length,
+              selectedText == other.selectedText,
+              valueDigest == other.valueDigest else {
+            return false
+        }
+        if CFEqual(element, other.element) {
+            return true
+        }
+        // In Chromium/Electron contenteditable editors (AGY, Slack, Notion, Chrome),
+        // polling may return a fresh AX child wrapper for the exact same input & selection.
+        return valueDigest != nil && bundleIdentifier == other.bundleIdentifier
     }
 }
 
@@ -582,6 +588,7 @@ final class AXSelectionMonitor {
             return
         }
         let bundleID = app.bundleIdentifier
+        let bundleURL = app.bundleURL
         detachObserver()
 
         guard AccessibilityPermissions.isTrusted(prompt: false) else {
@@ -591,14 +598,44 @@ final class AXSelectionMonitor {
             return
         }
 
-        if let bundleID, Self.chromiumBundleIDs.contains(bundleID) {
+        if Self.shouldProactivelyEnableWebAccessibility(bundleID: bundleID, bundleURL: bundleURL) {
             axQueue.async { [weak self] in
                 self?.enableWebAccessibilityOnce(pid: pid)
             }
+            // Give Electron/Chromium a beat to materialize its AX tree on first activation.
+            scheduleRefresh(delayMilliseconds: 220)
+        } else {
+            scheduleRefresh(delayMilliseconds: 90)
         }
 
         attachObserver(to: pid)
-        scheduleRefresh(delayMilliseconds: 90)
+    }
+
+    static func shouldProactivelyEnableWebAccessibility(bundleID: String?, bundleURL: URL?) -> Bool {
+        if let bundleID {
+            if chromiumBundleIDs.contains(bundleID) {
+                return true
+            }
+            let lower = bundleID.lowercased()
+            let knownWebHints = [
+                "antigravity", "electron", "chromium", "chrome", "cursor", "windsurf",
+                "claude", "linear", "figma", "notion", "obsidian", "slack", "discord",
+                "vscode", "chatgpt", "feishu", "lark", "arc"
+            ]
+            if knownWebHints.contains(where: { lower.contains($0) }) {
+                return true
+            }
+        }
+        if let bundleURL {
+            let frameworks = bundleURL.appendingPathComponent("Contents/Frameworks")
+            let electronFramework = frameworks.appendingPathComponent("Electron Framework.framework")
+            let cefFramework = frameworks.appendingPathComponent("Chromium Embedded Framework.framework")
+            let fm = FileManager.default
+            if fm.fileExists(atPath: electronFramework.path) || fm.fileExists(atPath: cefFramework.path) {
+                return true
+            }
+        }
+        return false
     }
 
     private func attachObserver(to pid: pid_t) {
@@ -712,13 +749,15 @@ final class AXSelectionMonitor {
 
     // MARK: - Low-level AX Inspection
 
-    private func enableWebAccessibilityOnce(pid: pid_t) {
-        guard !enabledAXPIDs.contains(pid) else { return }
+    @discardableResult
+    private func enableWebAccessibilityOnce(pid: pid_t) -> Bool {
+        guard !enabledAXPIDs.contains(pid) else { return false }
         enabledAXPIDs.insert(pid)
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.4)
         AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        return true
     }
 
     private func probeFocusedSelection(selfPID: pid_t, context: ProbeContext) -> SelectionProbeResult {
@@ -740,7 +779,9 @@ final class AXSelectionMonitor {
 
         guard let element = copyFocusedElement(for: pid) else {
             // Enable web/Electron accessibility lazily in case the app isn't in our preset list.
-            enableWebAccessibilityOnce(pid: pid)
+            if enableWebAccessibilityOnce(pid: pid) {
+                scheduleRefresh(delayMilliseconds: 200)
+            }
             return .noFocusedElement(appName: context.frontmostAppName)
         }
         AXUIElementSetMessagingTimeout(element, 0.4)
@@ -751,29 +792,34 @@ final class AXSelectionMonitor {
         }
 
         let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
-        if role == "AXWebArea" {
-            enableWebAccessibilityOnce(pid: pid)
+        if role == "AXWebArea" || role == (kAXGroupRole as String) || role == (kAXWindowRole as String) {
+            if enableWebAccessibilityOnce(pid: pid) {
+                scheduleRefresh(delayMilliseconds: 200)
+            }
         }
 
         // Ensure target element is an editable text input (strictly reject read-only webpages/static text).
-        guard isEditableElement(element, role: role) else {
+        guard let editableHost = resolveEditableElement(from: element, role: role) else {
+            if enableWebAccessibilityOnce(pid: pid) {
+                scheduleRefresh(delayMilliseconds: 200)
+            }
             return .notEditable(role: role)
         }
 
-        // Read selection range if available. If the app reports a 0-length range, stop immediately
-        // (never process full text when nothing is selected).
-        let selectedRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
-        if let selectedRange, selectedRange.length <= 0 {
-            return .noSelection
-        }
+        // Read selection text from the focused element (falling back to the editable container ancestor
+        // for Chromium/Electron Lexical/ProseMirror/Slate editors where focus sits on a child AXGroup/AXStaticText).
+        // IMPORTANT: Do NOT bail out early if `kAXSelectedTextRangeAttribute` reports length 0 —
+        // Chromium contenteditable editors often report `{0, 0}` on AXSelectedTextRange while exposing
+        // the true highlight via `AXSelectedText` or `AXSelectedTextMarkerRange`.
+        let rawRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
+            ?? Self.copyRangeAttribute(editableHost, attribute: kAXSelectedTextRangeAttribute as CFString)
+        let effectiveRange: CFRange? = (rawRange?.length ?? 0) > 0 ? rawRange : nil
 
-        // Read selected text from kAXSelectedTextAttribute, or fall back to AXSelectedTextMarkerRange
-        // for Chrome contenteditable, Safari, Mail, Notes, and Electron webviews.
         let markerRange = Self.copyAnyAttribute(element, attribute: "AXSelectedTextMarkerRange" as CFString)
-        let markerRangeHash = markerRange.map { Int(CFHash($0)) }
+            ?? Self.copyAnyAttribute(editableHost, attribute: "AXSelectedTextMarkerRange" as CFString)
 
-        let rawSelectedText = Self.copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString)
-            ?? markerRange.flatMap { Self.copyStringForTextMarkerRange(element, markerRange: $0) }
+        let rawSelectedText = Self.nonEmptySelectedText(from: element, markerRange: markerRange)
+            ?? Self.nonEmptySelectedText(from: editableHost, markerRange: markerRange)
 
         guard let selectedText = rawSelectedText,
               !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -781,20 +827,24 @@ final class AXSelectionMonitor {
         }
 
         // Compute a local-only SHA-256 digest of the field value for staleness verification (never transmitted).
-        let valueDigest = SelectionAnchor.localDigest(
-            Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString)
-        )
+        let valueString = Self.copyStringAttribute(editableHost, attribute: kAXValueAttribute as CFString)
+            ?? Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString)
+        let valueDigest = SelectionAnchor.localDigest(valueString)
 
         // Prefer exact selection bounds (range or marker range). Avoid huge whole-editor element frames so
         // FloatingPanelController falls back to mouse location right beside the highlighted text.
-        let exactBoundsQuartz = selectedRange.flatMap { Self.copyBoundsForRange(element, range: $0) }
-            ?? markerRange.flatMap { Self.copyBoundsForTextMarkerRange(element, markerRange: $0) }
+        let exactBoundsQuartz = effectiveRange.flatMap {
+            Self.copyBoundsForRange(element, range: $0) ?? Self.copyBoundsForRange(editableHost, range: $0)
+        } ?? markerRange.flatMap {
+            Self.copyBoundsForTextMarkerRange(element, markerRange: $0)
+                ?? Self.copyBoundsForTextMarkerRange(editableHost, markerRange: $0)
+        }
 
         let boundsAppKit: CGRect?
         if let exactBoundsQuartz {
             boundsAppKit = Self.convertQuartzRectToAppKit(exactBoundsQuartz, primaryScreenHeight: context.primaryScreenHeight)
-        } else if let frame = Self.copyElementFrame(element), frame.height <= 64 {
-            // Single-line text fields have a tight, accurate frame; multi-line editors fall back to pointer location.
+        } else if let frame = Self.copyElementFrame(editableHost) ?? Self.copyElementFrame(element), frame.height <= 96 {
+            // Single-line and compact chat composer inputs have an accurate frame right around the highlighted text.
             boundsAppKit = Self.convertQuartzRectToAppKit(frame, primaryScreenHeight: context.primaryScreenHeight)
         } else {
             boundsAppKit = nil
@@ -804,14 +854,27 @@ final class AXSelectionMonitor {
             MacSelectionSnapshot(
                 pid: pid,
                 bundleIdentifier: context.frontmostBundleID,
-                element: element,
-                selectedRange: selectedRange,
-                markerRangeHash: markerRangeHash,
+                element: editableHost,
+                selectedRange: effectiveRange,
+                markerRangeHash: nil,
                 selectedText: selectedText,
                 valueDigest: valueDigest,
                 selectionBoundsAppKit: boundsAppKit
             )
         )
+    }
+
+    private static func nonEmptySelectedText(from element: AXUIElement, markerRange: CFTypeRef?) -> String? {
+        if let direct = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString),
+           !direct.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return direct
+        }
+        if let markerRange,
+           let fromMarker = copyStringForTextMarkerRange(element, markerRange: markerRange),
+           !fromMarker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return fromMarker
+        }
+        return nil
     }
 
     private func copyFocusedElement(for pid: pid_t) -> AXUIElement? {
@@ -849,7 +912,7 @@ final class AXSelectionMonitor {
 
     private func isSecureTextElement(_ element: AXUIElement) -> Bool {
         var current: AXUIElement? = element
-        for _ in 0..<4 {
+        for _ in 0..<5 {
             guard let node = current else { break }
             if let subrole = Self.copyStringAttribute(node, attribute: kAXSubroleAttribute as CFString),
                subrole == (kAXSecureTextFieldSubrole as String) {
@@ -861,34 +924,60 @@ final class AXSelectionMonitor {
     }
 
     private func isEditableElement(_ element: AXUIElement, role: String) -> Bool {
-        let canSetSelectedText = Self.isAttributeSettable(element, attribute: kAXSelectedTextAttribute as CFString)
-        let canSetValue = Self.isAttributeSettable(element, attribute: kAXValueAttribute as CFString)
-        let isMarkedEditable = Self.copyBoolAttribute(element, attribute: "AXEditable" as CFString) == true
-        let isEditableRole = Self.editableRoles.contains(role)
+        resolveEditableElement(from: element, role: role) != nil
+    }
 
-        if (isEditableRole && (canSetSelectedText || canSetValue)) || canSetSelectedText || isMarkedEditable {
-            return true
+    /// Resolves the editable host element for `element` (returning `element` itself or its nearest
+    /// editable ancestor up to 6 levels up for Chromium/Electron Lexical/ProseMirror contenteditable editors).
+    /// Strictly returns `nil` for read-only webpages and static text.
+    private func resolveEditableElement(from element: AXUIElement, role: String) -> AXUIElement? {
+        if isDirectlyEditableNode(element, role: role) {
+            return element
         }
 
-        // WebKit / Chromium rich text editors (contenteditable) expose AXEditableAncestor
-        // or place focus on a child node inside an editable AXTextArea / AXGroup.
-        if Self.copyElementAttribute(element, attribute: "AXEditableAncestor" as CFString) != nil {
-            return true
+        if let editableAncestor = Self.copyElementAttribute(element, attribute: "AXEditableAncestor" as CFString) {
+            return editableAncestor
         }
 
         var parent = Self.copyElementAttribute(element, attribute: kAXParentAttribute as CFString)
-        for _ in 0..<3 {
+        for _ in 0..<6 {
             guard let node = parent else { break }
             let parentRole = Self.copyStringAttribute(node, attribute: kAXRoleAttribute as CFString) ?? ""
-            if Self.copyBoolAttribute(node, attribute: "AXEditable" as CFString) == true
-                || (Self.editableRoles.contains(parentRole)
-                    && (Self.isAttributeSettable(node, attribute: kAXValueAttribute as CFString)
-                        || Self.isAttributeSettable(node, attribute: kAXSelectedTextAttribute as CFString))) {
-                return true
+            if parentRole == "AXWebArea" || parentRole == (kAXWindowRole as String) || parentRole == (kAXApplicationRole as String) {
+                break
+            }
+            if isDirectlyEditableNode(node, role: parentRole) {
+                return node
             }
             parent = Self.copyElementAttribute(node, attribute: kAXParentAttribute as CFString)
         }
 
+        return nil
+    }
+
+    private func isDirectlyEditableNode(_ node: AXUIElement, role: String) -> Bool {
+        if Self.copyBoolAttribute(node, attribute: "AXReadOnly" as CFString) == true {
+            return false
+        }
+        let canSetSelectedText = Self.isAttributeSettable(node, attribute: kAXSelectedTextAttribute as CFString)
+        let canSetValue = Self.isAttributeSettable(node, attribute: kAXValueAttribute as CFString)
+        let isMarkedEditable = Self.copyBoolAttribute(node, attribute: "AXEditable" as CFString) == true
+        let isEditableRole = Self.editableRoles.contains(role)
+
+        if canSetSelectedText || isMarkedEditable {
+            return true
+        }
+        if isEditableRole {
+            if canSetValue {
+                return true
+            }
+            // Electron/Chromium contenteditable chat inputs often expose role=AXTextArea with AXEnabled=true
+            // while reporting AXValue/AXSelectedText as non-settable over IPC (verified Cmd+V still works cleanly).
+            let isEnabled = Self.copyBoolAttribute(node, attribute: kAXEnabledAttribute as CFString) ?? true
+            if isEnabled {
+                return true
+            }
+        }
         return false
     }
 

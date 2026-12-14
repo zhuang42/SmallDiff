@@ -5,13 +5,13 @@ import SmallDiffCore
 #if canImport(FoundationModels)
 import FoundationModels
 
+/// Single-field `@Generable` output eliminates the premature `looksGood: Bool` field-order bias
+/// where 3B on-device models emit `looksGood=true` before proofreading token-by-token.
+/// Pure model output — zero regex or spellchecker overrides.
 @available(macOS 26.0, *)
 @Generable
 struct AppleOnDeviceRefinePayload {
-    @Guide(description: "True if the text already needs no edits; false if edits were made.")
-    var looksGood: Bool
-
-    @Guide(description: "Complete revised English text following the system instructions when looksGood is false. Leave empty when looksGood is true.")
+    @Guide(description: "Complete proofread English text with all grammar, spelling, capitalization, and agreement errors fixed. Copy the input verbatim only when it has zero errors.")
     var revisedText: String
 }
 
@@ -95,7 +95,7 @@ private enum AppleFoundationModelEngine {
                 options: options
             )
             return try RefineResponseParser.buildOutcome(
-                looksGood: response.content.looksGood,
+                looksGood: false,
                 revisedText: response.content.revisedText,
                 originalText: selectedText
             )

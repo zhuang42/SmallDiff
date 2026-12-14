@@ -35,14 +35,23 @@ public enum RefineResponseParser {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
 
+            let rawText = payload.text ?? ""
+            let cleaned = stripEchoedInputTags(rawText)
+            let hasNonEmptyText = !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
             if normalizedStatus == "looks_good" || normalizedStatus == "looks good" || normalizedStatus == "unchanged" {
+                if hasNonEmptyText {
+                    let aligned = restoreOuterWhitespace(from: originalText, to: cleaned)
+                    if aligned != originalText {
+                        let segments = WordDiffEngine.diff(original: originalText, revised: aligned)
+                        return .refined(original: originalText, revised: aligned, segments: segments)
+                    }
+                }
                 return .looksGood
             }
 
             if normalizedStatus == "changed" || normalizedStatus == "refined" {
-                let rawText = payload.text ?? ""
-                let cleaned = stripEchoedInputTags(rawText)
-                if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !hasNonEmptyText {
                     throw RefineError.emptyResponse
                 }
                 let aligned = restoreOuterWhitespace(from: originalText, to: cleaned)

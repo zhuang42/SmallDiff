@@ -279,6 +279,60 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertEqual(textView.string, initialFullText)
     }
 
+    func testAGYAndElectronAppsTriggerWebAccessibilityAndAnchorStaysStable() throws {
+        // AGY Desktop & Electron bundle IDs must proactively enable Chromium Accessibility.
+        XCTAssertTrue(AXSelectionMonitor.shouldProactivelyEnableWebAccessibility(bundleID: "com.google.antigravity", bundleURL: nil))
+        XCTAssertTrue(AXSelectionMonitor.shouldProactivelyEnableWebAccessibility(bundleID: "com.anthropic.claudefordesktop", bundleURL: nil))
+        XCTAssertFalse(AXSelectionMonitor.shouldProactivelyEnableWebAccessibility(bundleID: "com.apple.TextEdit", bundleURL: nil))
+
+        // Any app bundle shipping Electron Framework must be auto-detected even with an unknown bundle ID.
+        let fakeApp = FileManager.default.temporaryDirectory.appendingPathComponent("FakeElectron-\(UUID().uuidString).app")
+        let frameworkDir = fakeApp.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        try FileManager.default.createDirectory(at: frameworkDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: fakeApp) }
+        XCTAssertTrue(AXSelectionMonitor.shouldProactivelyEnableWebAccessibility(bundleID: "com.unknown.desktopapp", bundleURL: fakeApp))
+
+        // Transient AXSelectedTextMarkerRange hashes must NOT cause false "Selection changed" staleness.
+        let appElement = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let digest = SelectionAnchor.localDigest("i loves you")
+        let snap1 = MacSelectionSnapshot(
+            pid: 4242,
+            bundleIdentifier: "com.google.antigravity",
+            element: appElement,
+            selectedRange: nil,
+            markerRangeHash: 11111,
+            selectedText: "i loves you",
+            valueDigest: digest,
+            selectionBoundsAppKit: nil
+        )
+        let snap2 = MacSelectionSnapshot(
+            pid: 4242,
+            bundleIdentifier: "com.google.antigravity",
+            element: appElement,
+            selectedRange: nil,
+            markerRangeHash: 99999,
+            selectedText: "i loves you",
+            valueDigest: digest,
+            selectionBoundsAppKit: nil
+        )
+        XCTAssertEqual(snap1.toAnchor(), snap2.toAnchor())
+        XCTAssertTrue(snap1.matchesElementAndSelection(snap2))
+
+        // Actual text change must still immediately invalidate the anchor.
+        let mutated = MacSelectionSnapshot(
+            pid: 4242,
+            bundleIdentifier: "com.google.antigravity",
+            element: appElement,
+            selectedRange: nil,
+            markerRangeHash: nil,
+            selectedText: "i loves you!",
+            valueDigest: SelectionAnchor.localDigest("i loves you!"),
+            selectionBoundsAppKit: nil
+        )
+        XCTAssertNotEqual(snap1.toAnchor(), mutated.toAnchor())
+        XCTAssertFalse(snap1.matchesElementAndSelection(mutated))
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool
