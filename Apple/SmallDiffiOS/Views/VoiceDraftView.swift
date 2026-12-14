@@ -514,16 +514,16 @@ struct VoiceDraftView: View {
 
     private var waveformBars: some View {
         let barCount = 15
-        let level = CGFloat(recorder.phase == .recording ? max(0.12, recorder.audioLevel) : 0.08)
-        let profile: [CGFloat] = [0.35, 0.50, 0.72, 0.58, 0.88, 0.65, 0.96, 1.0, 0.94, 0.68, 0.85, 0.55, 0.74, 0.48, 0.35]
+        let level = CGFloat(recorder.phase == .recording ? max(0.14, recorder.audioLevel) : 1.0)
+        let profile: [CGFloat] = [0.22, 0.36, 0.54, 0.42, 0.78, 0.58, 0.92, 1.0, 0.90, 0.60, 0.76, 0.44, 0.56, 0.34, 0.22]
 
         return HStack(spacing: 4) {
             ForEach(0..<barCount, id: \.self) { index in
                 let height = recorder.phase == .recording
                     ? max(4, 24 * level * profile[index])
-                    : max(3, 12 * profile[index] * 0.42)
+                    : max(4, 15 * profile[index])
                 Capsule()
-                    .fill(recorder.phase == .recording ? Color.red : Color.secondary.opacity(0.32))
+                    .fill(recorder.phase == .recording ? Color.red : Color.accentColor.opacity(0.32))
                     .frame(width: 3, height: height)
                     .animation(.easeOut(duration: 0.09), value: recorder.audioLevel)
             }

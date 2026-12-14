@@ -32,8 +32,17 @@ struct EnglishQWERTYView: View {
     let nextKeyboardTarget: AnyObject?
     let nextKeyboardAction: Selector?
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isShifted = false
     @State private var isNumbersMode = false
+
+    private var primaryKeycapFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.24) : Color(uiColor: .systemBackground)
+    }
+
+    private var secondaryKeycapFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.13) : Color(uiColor: .secondarySystemFill)
+    }
 
     private let letterRows: [[String]] = [
         ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
@@ -84,7 +93,7 @@ struct EnglishQWERTYView: View {
                             Image(systemName: "globe")
                                 .font(.system(size: 17))
                                 .frame(width: 42, height: 40)
-                                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 6))
+                                .background(secondaryKeycapFill, in: RoundedRectangle(cornerRadius: 6))
                         }
                         .buttonStyle(.plain)
                     }
@@ -97,8 +106,8 @@ struct EnglishQWERTYView: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 6))
-                        .shadow(color: .black.opacity(0.12), radius: 0.5, x: 0, y: 1)
+                        .background(primaryKeycapFill, in: RoundedRectangle(cornerRadius: 6))
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.12), radius: 0.5, x: 0, y: 1)
                 }
                 .buttonStyle(.plain)
 
@@ -107,7 +116,7 @@ struct EnglishQWERTYView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.primary)
                         .frame(width: 74, height: 40)
-                        .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 6))
+                        .background(secondaryKeycapFill, in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
             }
@@ -130,8 +139,8 @@ struct EnglishQWERTYView: View {
                         .font(.system(size: 20))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 6))
-                        .shadow(color: .black.opacity(0.12), radius: 0.5, x: 0, y: 1)
+                        .background(primaryKeycapFill, in: RoundedRectangle(cornerRadius: 6))
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.12), radius: 0.5, x: 0, y: 1)
                 }
                 .buttonStyle(.plain)
             }
@@ -147,7 +156,7 @@ struct EnglishQWERTYView: View {
                 .foregroundStyle(.primary)
                 .frame(width: 42, height: 40)
                 .background(
-                    isShifted ? Color(uiColor: .systemBackground) : Color(uiColor: .secondarySystemFill),
+                    isShifted ? primaryKeycapFill : secondaryKeycapFill,
                     in: RoundedRectangle(cornerRadius: 6)
                 )
         }

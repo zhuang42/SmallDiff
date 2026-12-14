@@ -42,7 +42,7 @@ struct VoiceSettingsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(VoiceServicePreset.allCases) { preset in
-                            Button(preset.displayName) {
+                            Button(presetChipTitle(preset)) {
                                 applyPreset(preset)
                             }
                             .buttonStyle(.bordered)
@@ -109,7 +109,7 @@ struct VoiceSettingsView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Toggle("Prefer Simplified Chinese (简体中文)", isOn: $simplifiedChinesePreferred)
+                Toggle("Simplified Chinese (简体中文)", isOn: $simplifiedChinesePreferred)
                 Toggle("Auto-share to Keyboard", isOn: $autoShareToKeyboard)
             } header: {
                 Text("Bilingual Behavior")
@@ -216,6 +216,15 @@ struct VoiceSettingsView: View {
         }
         .navigationTitle("SayKey Voice")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func presetChipTitle(_ preset: VoiceServicePreset) -> String {
+        switch preset {
+        case .openAIGPTTranscribe: return "OpenAI GPT"
+        case .geminiTranscribe1: return "Gemini 1"
+        case .groqWhisper: return "Groq Whisper"
+        case .appleOnDeviceOffline: return "On-Device"
+        }
     }
 
     private func applyPreset(_ preset: VoiceServicePreset) {

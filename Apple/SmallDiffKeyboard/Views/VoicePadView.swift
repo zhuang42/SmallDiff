@@ -19,6 +19,16 @@ struct VoicePadView: View {
     let nextKeyboardTarget: AnyObject?
     let nextKeyboardAction: Selector?
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var primaryKeycapFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.24) : Color(uiColor: .systemBackground)
+    }
+
+    private var secondaryKeycapFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.13) : Color(uiColor: .secondarySystemFill)
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             centerHeroArea
@@ -66,8 +76,8 @@ struct VoicePadView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("Ready to insert")
-                    .font(.caption2.weight(.medium))
+                Label("Ready to insert", systemImage: "checkmark.circle.fill")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.green)
             }
 
@@ -86,15 +96,18 @@ struct VoicePadView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
 
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onStartVoiceCapture()
                 } label: {
-                    Label("Speak Again", systemImage: "mic.fill")
+                    Image(systemName: "mic.fill")
+                        .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityLabel("Speak Again")
 
                 Spacer(minLength: 4)
 
@@ -104,9 +117,11 @@ struct VoicePadView: View {
                 } label: {
                     Label("Insert at Cursor", systemImage: "text.insert")
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(11)
@@ -236,7 +251,7 @@ struct VoicePadView: View {
                             .font(.system(size: 17))
                             .foregroundStyle(.primary)
                             .frame(width: 44, height: 42)
-                            .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                            .background(secondaryKeycapFill, in: RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Next Keyboard")
@@ -255,7 +270,7 @@ struct VoicePadView: View {
                 }
                 .foregroundStyle(.primary)
                 .frame(width: 64, height: 42)
-                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                .background(secondaryKeycapFill, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Switch to QWERTY Keyboard")
@@ -267,8 +282,8 @@ struct VoicePadView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, minHeight: 42)
-                    .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 8))
-                    .shadow(color: .black.opacity(0.10), radius: 0.5, x: 0, y: 1)
+                    .background(primaryKeycapFill, in: RoundedRectangle(cornerRadius: 8))
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 0.5, x: 0, y: 1)
             }
             .buttonStyle(.plain)
 
@@ -277,7 +292,7 @@ struct VoicePadView: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.primary)
                     .frame(width: 46, height: 42)
-                    .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                    .background(secondaryKeycapFill, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Delete")
@@ -287,7 +302,7 @@ struct VoicePadView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.primary)
                     .frame(width: 68, height: 42)
-                    .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                    .background(secondaryKeycapFill, in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
         }

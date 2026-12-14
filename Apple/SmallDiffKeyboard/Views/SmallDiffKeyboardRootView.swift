@@ -127,6 +127,10 @@ struct SmallDiffKeyboardRootView: View {
                         .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(.plain)
+                } else if model.previewDraft != nil {
+                    Text("Voice Draft")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(model.voiceEngineBadge)
                         .font(.caption2.weight(.semibold))
