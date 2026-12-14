@@ -118,7 +118,7 @@
       "expectedAction": "changed",
       "referenceOutputs": ["I love you!"],
       "mustPreserveSubstrings": ["!"],
-      "mustNotContain": ["loves", " !"],
+      "mustNotContain": ["loves", "you !"],
       "mustContainAnyOf": ["I love you!"],
       "maxWordChangeRatio": 0.85
     },

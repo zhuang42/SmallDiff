@@ -168,13 +168,23 @@ final class EndToEndHTTPServerTests: XCTestCase {
                 return .init(body: #"{"models":[{"name":"llama3.2:latest"}]}"#)
             }
             if req.method == "POST" && req.path == "/api/chat" {
-                if req.body.contains("I’ll probally miss standup today.") {
+                let userContent: String
+                if let json = try? JSONSerialization.jsonObject(with: req.bodyData) as? [String: Any],
+                   let messages = json["messages"] as? [[String: Any]],
+                   let userMsg = messages.last(where: { ($0["role"] as? String) == "user" }),
+                   let content = userMsg["content"] as? String {
+                    userContent = content
+                } else {
+                    userContent = req.body
+                }
+
+                if userContent.contains("I’ll probally miss standup today.") {
                     return .init(body: #"{"message":{"content":"{\"status\":\"changed\",\"text\":\"I’ll probably miss standup today.\"}"}}"#)
                 }
-                if req.body.contains("Can you explain me why retry_count is 3?") {
+                if userContent.contains("Can you explain me why retry_count is 3?") {
                     return .init(body: #"{"message":{"content":"{\"status\":\"changed\",\"text\":\"Can you explain to me why retry_count is 3?\"}"}}"#)
                 }
-                if req.body.contains("I might need another day.") {
+                if userContent.contains("I might need another day.") {
                     return .init(body: #"{"message":{"content":"{\"status\":\"looks_good\",\"text\":\"\"}"}}"#)
                 }
             }
