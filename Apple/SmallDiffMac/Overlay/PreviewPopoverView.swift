@@ -132,21 +132,6 @@ struct PreviewPopoverView: View {
                     .truncationMode(.tail)
             }
 
-            if capturedCurrentSentence {
-                HStack(spacing: 3) {
-                    Image(systemName: "text.cursor")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("Sentence")
-                        .font(.system(size: 10, weight: .medium))
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                .foregroundStyle(Color.accentColor)
-                .fixedSize()
-                .help("Grabbed current sentence around cursor")
-            }
-
             Spacer(minLength: 4)
 
             styleSwitchControl
@@ -375,7 +360,7 @@ struct PreviewPopoverView: View {
                         .buttonStyle(PopoverSecondaryButtonStyle())
                         .fixedSize()
                     } else {
-                        Text("No edits needed")
+                        Text(capturedCurrentSentence ? "Sentence · No edits" : "No edits needed")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -407,12 +392,13 @@ struct PreviewPopoverView: View {
 
                     if !isStale {
                         if outcome.isFullSentenceRewrite {
-                            Text("Rewrite")
+                            Text(capturedCurrentSentence ? "Sentence · Rewrite" : "Rewrite")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         } else if editCount > 0 {
-                            Text("\(editCount) \(editCount == 1 ? "edit" : "edits")")
+                            let editsLabel = "\(editCount) \(editCount == 1 ? "edit" : "edits")"
+                            Text(capturedCurrentSentence ? "Sentence · \(editsLabel)" : editsLabel)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

@@ -35,7 +35,7 @@ enum SmallDiffTokens {
     enum Keyboard {
         static let topBarHeight: CGFloat = 38
         static let previewContainerMinHeight: CGFloat = 196
-        static let wellHeight: CGFloat = 134
+        static let wellHeight: CGFloat = 144
         static let footerHeight: CGFloat = 32
     }
 }

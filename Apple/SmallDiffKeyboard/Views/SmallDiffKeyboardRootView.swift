@@ -217,7 +217,7 @@ struct SmallDiffKeyboardRootView: View {
                             fontSize: 15,
                             compact: true
                         )
-                        .padding(SmallDiffTokens.Spacing.wellPadding)
+                        .padding(8)
                     }
                 }
 
