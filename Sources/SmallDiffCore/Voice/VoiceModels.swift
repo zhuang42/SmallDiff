@@ -112,9 +112,9 @@ public enum VoiceTranscriptionMode: String, Codable, CaseIterable, Identifiable,
     public var shortDescription: String {
         switch self {
         case .smart:
-            return "Cleans filler words, self-corrections, and enables single-pass voice editing."
+            return "Cleans fillers, self-corrections, and enables voice editing."
         case .verbatim:
-            return "Faithful word-for-word transcript with conservative punctuation."
+            return "Faithful word-for-word transcript with minimal punctuation."
         }
     }
 }

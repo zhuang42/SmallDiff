@@ -1,27 +1,34 @@
-# SayKey in SmallDiff for iPhone
+# SayKey Voice in SmallDiff (macOS + iOS, v0.5.0)
 
-SmallDiff uses one app and one keyboard extension. SayKey records in the foreground app. The keyboard handles preview, insertion and the existing Refine workflow. The macOS targets keep their current behavior.
+SayKey brings low-latency, mixed Chinese + English voice dictation and **single-pass voice editing** to both **SmallDiff for Mac** and **SmallDiff for iPhone** using **Google Gemini Live 1** (`gemini-transcribe-live-1`) as the default streaming engine.
 
-## Try it
+## One Google AI Studio Key Powers Everything
 
-1. Build SmallDiffiOS. Sign both targets with the same team. Configure the shared App Group and Keychain. If your team needs different identifiers, update both entitlements and SmallDiffStorageKeys together.
-2. Open **SayKey**. Choose English (US) or Mandarin (China) and tap **Record**. Grant Speech and Microphone access. Speak and tap **Stop recording**. Sessions last up to 60 seconds. The selected language must support on-device recognition. You can type a draft even if recording is unavailable.
-3. Check the transcript. Tap **Share with keyboard for 30 seconds**. Only the current version is shared. Share again after editing. Use **Withdraw shared draft** to revoke that version.
-4. Return to the destination app. Place the caret and open SmallDiff with Allow Full Access enabled. Tap **Voice draft**, review the text and tap **Insert at Cursor**. An active selection prevents insertion. If the host hides context or blocks custom keyboards, use **Copy** in the app.
-5. To refine, select the inserted English and tap **Refine**. The configured model may receive selected text after the existing consent checks. Recording and sharing do not call Refine or send a message.
+Paste a single `GEMINI_API_KEY` (`AIza…`) in either **Voice Settings** or **Model Settings**:
+- **Real-time Voice Dictation & Single-Pass Voice Editing**: `gemini-transcribe-live-1` via native Swift `URLSessionWebSocketTask` (`BidiGenerateContent`, 100 ms 16 kHz mono PCM16 chunks, Manual VAD push-to-talk, automatic 88-language ZH+EN code-switching).
+- **Zero Data Retention Batch Fallback**: `gemini-transcribe-1` (`POST /v1beta/interactions` with `store: false, background: false`) automatically activates if a corporate proxy blocks WebSockets.
+- **English Refine**: `gemini-3.8-flash` via Google's OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai`).
+- **Optional Providers**: OpenAI (`gpt-transcribe`), Groq Whisper Turbo, local Ollama (`gemma4:e4b`), Apple Intelligence On-Device (macOS 26+), and Apple Speech On-Device (iOS offline fallback).
 
-## Implementation
+## How to Use
 
-- VoiceRecorder owns the audio tap and Apple Speech task in the main app. It requires on-device recognition. It cancels on app departure, interruption or audio device removal. Failure or cancellation restores the previous draft.
-- VoiceDraftStore saves one protected text file in the App Group cache. A new UUID identifies every share. No audio or host context is saved there. Expiry controls access. An expired file is removed on the next successful read, since the app may be suspended at the deadline.
-- Publication and version-checked removal share a nonblocking file lock. The keyboard claims the version before insertion. UITextDocumentProxy cannot acknowledge a transactional write. If the host rejects it, recover the text from the main app. No automatic retry.
-- VoiceInsertionTarget checks document identity, local context digests, security and absence of selection. Missing both sides of context prevents insertion. Cursor and text changes cancel previews. The host may expose limited context, so always check the destination.
-- The keyboard needs shared write access to consume a draft. Without Full Access, offline typing and manual Copy remain available. No background recording, polling or automatic clipboard reads.
+### On macOS (`SmallDiffMac`)
+1. Grant **Accessibility** and **Microphone** permissions when prompted.
+2. Open **SmallDiff → Voice** to verify your Gemini API key and add Personal Lexicon terms (up to 1,000 names, projects, and code terms at zero extra Gemini token cost).
+3. **Live Dictation at Cursor**: Press **`⌥⇧V`** in any editable app, speak mixed Chinese + English while watching live captions stream in the glass HUD, and press **`↩`** (or **`⌥⇧V`**) to insert cleanly at the caret with native **`⌘Z`** undo.
+4. **Single-Pass Voice Editing**: Highlight any text in TextEdit, Chrome, or Antigravity, click the **Mic** icon on the floating `[ Refine | 🎙 ]` pill (or press **`⌥⇧V`**), and speak an instruction such as *"把周二改成周三，顺便语气更客气一点"*. SmallDiff opens the Word Diff preview so you confirm before replacing in-place.
 
-## Verification and remaining scope
+### On iPhone (`SmallDiffiOS` + `SmallDiffKeyboard`)
+1. Build and sign both `SmallDiffiOS` and `SmallDiffKeyboard` with your Apple Development Team (shared App Group `group.com.smalldiff.shared` and Keychain access group).
+2. Open **SmallDiff → SayKey** (or tap the **Action Button** mapped to the *"Dictate with SayKey"* App Shortcut) and tap the blue **Voice Orb** to see live streaming captions appear word-by-word.
+3. Tap **Voice Edit** on any existing transcript to speak single-pass revisions, or tap **Refine** to polish English.
+4. Return to Messages/Notes with the **SmallDiff Voice Pad Keyboard** (Allow Full Access enabled) and tap **Insert at Cursor** (single-use 90-second UUID draft). Tap **ABC** anytime for the offline English QWERTY keyboard (App Review Guideline 4.4.1 compliant).
 
-Run the SmallDiffiOS scheme tests, then the [device matrix](../SayKey/docs/Device-QA.csv). Verify both locales, offline dictation, permission denial, cancellation, lock, interruption, route changes and secure fields. Try sharing twice, moving the cursor, changing apps, withdrawing a preview and waiting 30 seconds. Expect zero unintended insertions and at most one confirmed insertion per draft.
+## Privacy & Safety Guarantees
 
-One language is selected per session. Mixed-language quality, project lexicons, in-keyboard capture, shortcuts and pre-insertion refinement remain future work. Test on hardware before relying on microphone behavior or real host insertion.
-
-The SayKey folder preserves the [original product and evaluation snapshot](https://github.com/zhuang42/SayKey/tree/0d312d51cbe593f981930c658f0f0327737f07b6). Run its [offline evaluation](../SayKey/README.md) from the SayKey directory. Its synthetic fixtures verify scoring logic only.
+- **RAM-only audio**: 16 kHz mono PCM16 stays strictly in memory and is wiped immediately on stop or cancel — never written to disk.
+- **Local energy gate**: Pure silence and accidental `<0.25s` taps are rejected locally before network upload.
+- **Zero Data Retention**: Batch requests explicitly set `"store": false, "background": false`; WebSocket sessions use `URLSessionConfiguration.ephemeral` with no cookies or cache.
+- **Explicit first-time consent**: External cloud endpoints require one-time user approval before audio or text leaves the device.
+- **Per-term lexicon privacy**: Only terms with `allowCloud == true` (plus privacy-safe local identifier tokens extracted by `ContextTermExtractor`, never surrounding prose) are included in `customVocabulary`.
+- **Password fields blocked**: Voice dictation and Refine remain completely disabled inside secure text fields (`IsSecureEventInputEnabled` / `isSecureTextEntry`).

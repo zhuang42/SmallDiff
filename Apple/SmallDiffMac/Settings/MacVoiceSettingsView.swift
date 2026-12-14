@@ -208,20 +208,14 @@ struct MacVoiceSettingsView: View {
 
                 SecureField(
                     engine.isGoogleGemini
-                        ? "Paste Gemini API Key (AIza…) — shared across Voice & Gemini 3.8 Flash"
+                        ? "Paste Gemini API Key (AIza…) — shared with Gemini 3.8 Flash"
                         : "Paste API Key (stored in Keychain)",
                     text: $dedicatedAPIKey
                 )
                 .textFieldStyle(.roundedBorder)
-
-                if engine.isGoogleGemini {
-                    Text("One Google AI Studio key powers both real-time voice (`gemini-transcribe-live-1`) and English Refine (`gemini-3.8-flash`).")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             }
         }
-        .padding(11)
+        .padding(10)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -235,7 +229,7 @@ struct MacVoiceSettingsView: View {
     // MARK: - Quality & ZH+EN
 
     private var qualityCard: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             HStack {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("Transcription Mode")
@@ -243,6 +237,7 @@ struct MacVoiceSettingsView: View {
                     Text(transcriptionMode.shortDescription)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Picker("", selection: $transcriptionMode) {
@@ -261,9 +256,10 @@ struct MacVoiceSettingsView: View {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("Simplified Chinese (简体中文)")
                         .font(.subheadline.weight(.medium))
-                    Text("Preserves intra-sentence ZH+EN mixing, code identifiers, and English acronyms.")
+                    Text("Preserves intra-sentence ZH+EN mixing, code identifiers, and acronyms.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Toggle("", isOn: $simplifiedChinesePreferred)
@@ -271,7 +267,7 @@ struct MacVoiceSettingsView: View {
                     .labelsHidden()
             }
         }
-        .padding(11)
+        .padding(10)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
