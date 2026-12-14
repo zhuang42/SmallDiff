@@ -36,17 +36,17 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             secretStore: InMemorySecretStore(),
             defaultConfig: ServiceConfig(
                 provider: .openAICompatible,
-                baseURLString: "https://api.openai.com/v1",
-                modelName: "gpt-6-luna",
+                baseURLString: "https://generativelanguage.googleapis.com/v1beta/openai",
+                modelName: "gemini-3.8-flash",
                 defaultStyle: .native
             ),
             client: SnapshotStubClient(outcome: .looksGood)
         )
 
         let voiceConfig = VoiceServiceConfig(
-            engine: .openAITranscribe,
-            baseURLString: "https://api.openai.com/v1",
-            modelName: "gpt-transcribe",
+            engine: .geminiLive,
+            baseURLString: "https://generativelanguage.googleapis.com",
+            modelName: "gemini-transcribe-live-1",
             transcriptionMode: .smart,
             simplifiedChinesePreferred: true,
             reuseRefineAPIKey: true,
@@ -65,7 +65,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         )
         let snapshotDraftStore = VoiceDraftStore(directory: nil)
 
-        // 1. Companion App — Flagship SayKey Cloud Bilingual Voice Tab (Idle, Dark)
+        // 1. Companion App — Flagship SayKey Gemini Live Cloud Bilingual Voice Tab (Idle, Dark)
         try renderiOSSnapshot(
             VoiceDraftView(
                 voiceConfigManager: voiceConfigManager,
@@ -77,14 +77,14 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             fileName: "01_ios_saykey_voice_idle_dark.png"
         )
 
-        // 2. Companion App — SayKey Bilingual ZH+EN Transcript Ready & Shared to Keyboard (Light)
+        // 2. Companion App — SayKey Bilingual ZH+EN Transcript Ready & Voice Edit Action (Light)
         let bilingualSample = "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge，等我跑完 SmallDiff 的 CI 测试再发版。"
         let sampleDraft = VoiceDraft(
             id: UUID(),
             text: bilingualSample,
             created: Date(),
             lifetimeSeconds: 90,
-            providerLabel: "GPT · 中英混杂"
+            providerLabel: "Gemini Live · 实时"
         )
         try renderiOSSnapshot(
             VoiceDraftView(
@@ -165,7 +165,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         let tempDraftDir = FileManager.default.temporaryDirectory.appendingPathComponent("saykey-snap-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: tempDraftDir) }
         let readyDraftStore = VoiceDraftStore(directory: tempDraftDir)
-        try readyDraftStore.publish("跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。", providerLabel: "GPT · 中英混杂")
+        try readyDraftStore.publish("跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。", providerLabel: "Gemini Live · 实时")
         let readyProxy = MockKeyboardDocumentProxy(fullText: "", selectionRange: NSRange(location: 0, length: 0))
         let readyModel = KeyboardStateModel(
             proxy: readyProxy,
@@ -354,6 +354,22 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 852),
             style: .dark,
             fileName: "12_ios_setup_guide_dark.png"
+        )
+
+        // 13. Companion App — SayKey Real-Time Gemini Live Streaming Captions (Dark)
+        try renderiOSSnapshot(
+            VoiceDraftView(
+                voiceConfigManager: voiceConfigManager,
+                refineConfigManager: configManager,
+                store: snapshotDraftStore,
+                initialPhase: .recording,
+                initialInterimText: "帮我把 SmallDiff 和 QuickNote 的 PR 跑一下测试，然后合并到 main 分支...",
+                initialAudioLevel: 0.78,
+                initialElapsedSeconds: 5
+            ),
+            size: CGSize(width: 393, height: 852),
+            style: .dark,
+            fileName: "13_ios_saykey_live_streaming_dark.png"
         )
     }
 

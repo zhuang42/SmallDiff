@@ -162,8 +162,9 @@ final class LLMClientTests: XCTestCase {
             let body = """
             {
               "data": [
-                {"id": "gpt-6-luna"},
-                {"id": "gpt-6.1-terra"},
+                {"id": "models/gemini-3.8-flash"},
+                {"id": "models/gemini-3.8-pro"},
+                {"id": "models/imagen-4"},
                 {"id": "text-embedding-3-small"},
                 {"id": "whisper-1"},
                 {"id": "tts-1"}
@@ -175,11 +176,15 @@ final class LLMClientTests: XCTestCase {
         }
 
         let client = LLMClient(transport: transport)
-        let models = try await client.listModels(config: .iOSDefault, apiKey: "sk-test")
-        XCTAssertEqual(models.map(\.id), ["gpt-6-luna", "gpt-6.1-terra"])
+        let models = try await client.listModels(config: .iOSDefault, apiKey: "AIza-test")
+        XCTAssertEqual(models.map(\.id), ["gemini-3.8-flash", "gemini-3.8-pro"])
 
-        let testResult = try await client.testConnection(config: .iOSDefault, apiKey: "sk-test")
+        let req = try XCTUnwrap(transport.recordedRequests.first)
+        XCTAssertEqual(req.url?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/openai/models")
+
+        let testResult = try await client.testConnection(config: .iOSDefault, apiKey: "AIza-test")
         XCTAssertNotNil(testResult.latencyMilliseconds)
-        XCTAssertEqual(ServiceConfig.iOSDefault.modelName, "gpt-6-luna")
+        XCTAssertEqual(ServiceConfig.iOSDefault.modelName, "gemini-3.8-flash")
+        XCTAssertTrue(ServiceConfig.iOSDefault.isGoogleGeminiEndpoint)
     }
 }

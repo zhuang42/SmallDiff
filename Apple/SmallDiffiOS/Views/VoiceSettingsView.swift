@@ -54,7 +54,7 @@ struct VoiceSettingsView: View {
             } header: {
                 Text("Quick Presets")
             } footer: {
-                Text("OpenAI gpt-transcribe matches ChatGPT Web accuracy for Chinese + English code-switching. Gemini Transcribe 1 adds up to 1,000 custom vocabulary terms.")
+                Text("Google Gemini Live 1 streams real-time mixed ZH+EN captions, up to 1,000 zero-cost custom terms, and single-pass voice editing with one Google AI Studio API key.")
             }
 
             Section("Cloud Speech Engine") {
@@ -65,10 +65,12 @@ struct VoiceSettingsView: View {
                 }
                 .onChange(of: engine) { _, newEngine in
                     switch newEngine {
-                    case .openAITranscribe:
-                        applyPreset(.openAIGPTTranscribe)
+                    case .geminiLive:
+                        applyPreset(.geminiLive1)
                     case .geminiTranscribe:
                         applyPreset(.geminiTranscribe1)
+                    case .openAITranscribe:
+                        applyPreset(.openAIGPTTranscribe)
                     case .openAICompatibleASR:
                         if baseURLString == "apple://on-device" || baseURLString.contains("googleapis.com") {
                             baseURLString = "https://api.groq.com/openai/v1"
@@ -89,9 +91,10 @@ struct VoiceSettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    if engine == .openAITranscribe || engine == .openAICompatibleASR {
-                        Toggle("Reuse OpenAI Key from Refine", isOn: $reuseRefineAPIKey)
-                    }
+                    Toggle(
+                        engine.isGoogleGemini ? "Share Gemini Key with Models" : "Share API Key with Models",
+                        isOn: $reuseRefineAPIKey
+                    )
 
                     SecureField(engine.keyLabel, text: $apiKey)
                         .textInputAutocapitalization(.never)
@@ -198,7 +201,7 @@ struct VoiceSettingsView: View {
             } header: {
                 Text("Personal Lexicon (\(lexicon.count))")
             } footer: {
-                Text("Terms with the cloud icon are sent as hints (`keywords` / `custom_vocabulary`) to dramatically improve mixed ZH+EN names and tech jargon.")
+                Text("Terms with the cloud icon are sent as hints (`custom_vocabulary` / `keywords`) at zero extra Gemini token cost.")
             }
 
             Section("Voice Privacy") {
@@ -220,9 +223,10 @@ struct VoiceSettingsView: View {
 
     private func presetChipTitle(_ preset: VoiceServicePreset) -> String {
         switch preset {
-        case .openAIGPTTranscribe: return "OpenAI GPT"
+        case .geminiLive1: return "Gemini Live"
         case .geminiTranscribe1: return "Gemini 1"
-        case .groqWhisper: return "Groq Whisper"
+        case .openAIGPTTranscribe: return "OpenAI GPT"
+        case .groqWhisper: return "Groq"
         case .appleOnDeviceOffline: return "On-Device"
         }
     }

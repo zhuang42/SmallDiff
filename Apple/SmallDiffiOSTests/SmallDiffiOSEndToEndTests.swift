@@ -286,7 +286,7 @@ extension SmallDiffiOSEndToEndTests {
 
         // Voice-First by default when Full Access is ON!
         XCTAssertEqual(model.inputMode, .voice)
-        XCTAssertEqual(model.voiceEngineBadge, "GPT · 中英混杂")
+        XCTAssertEqual(model.voiceEngineBadge, "Gemini Live · 实时")
 
         // 1-tap toggle to QWERTY and back
         model.toggleInputMode()
@@ -296,7 +296,7 @@ extension SmallDiffiOSEndToEndTests {
 
         // Live Darwin notification auto-surfaces ready bilingual draft in Voice Pad without inserting blindly
         let text = "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。"
-        try store.publish(text, providerLabel: "GPT · 中英混杂")
+        try store.publish(text, providerLabel: "Gemini Live · 实时")
         model.refreshPendingDraftFromNotification()
         XCTAssertEqual(model.previewDraft?.text, text)
         XCTAssertEqual(proxy.fullText, "")

@@ -71,6 +71,18 @@ final class MacTextReplacer {
         }
     }
 
+    /// Inserts SayKey dictated text at the live caret only when the original target app is still
+    /// frontmost and secure password input is NOT active. Restores clipboard and preserves Cmd+Z undo.
+    func insertDictatedText(_ text: String, expectedPID: pid_t) throws {
+        if IsSecureEventInputEnabled() {
+            throw MacReplaceError.secureFieldBlocked
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == expectedPID else {
+            throw MacReplaceError.selectionChanged
+        }
+        try performVerifiedPasteWithClipboardRestore(text)
+    }
+
     /// In-process helper for NSTextView (also exercised directly by automated Cmd+Z undo E2E tests).
     @MainActor
     static func replaceInTextView(

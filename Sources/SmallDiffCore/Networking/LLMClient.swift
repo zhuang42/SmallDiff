@@ -313,7 +313,10 @@ public final class LLMClient: RefineServiceClient, Sendable {
             let trimmed = String(raw.dropLast("/chat/completions".count))
             return URL(string: trimmed + "/models") ?? base
         }
-        if raw.hasSuffix("/v1") {
+        if raw.hasSuffix("/v1")
+            || raw.hasSuffix("/openai")
+            || raw.hasSuffix("/v1beta")
+            || raw.hasSuffix("/v1alpha") {
             return URL(string: raw + "/" + endpoint) ?? base
         }
         return URL(string: raw + "/v1/" + endpoint) ?? base
@@ -321,7 +324,8 @@ public final class LLMClient: RefineServiceClient, Sendable {
 
     private static let excludedNonChatKeywords: [String] = [
         "embedding", "whisper", "tts", "dall-e", "moderation",
-        "realtime", "transcribe", "sora", "omni-moderation", "babbage", "davinci"
+        "realtime", "transcribe", "sora", "omni-moderation", "babbage", "davinci",
+        "imagen", "veo", "lyria", "aqa"
     ]
 
     private func listOpenAIModels(
@@ -346,7 +350,12 @@ public final class LLMClient: RefineServiceClient, Sendable {
             throw RefineError.invalidResponse("Server did not return a standard /models JSON list.")
         }
 
-        let ids = (decoded.data ?? []).map(\.id)
+        let ids = (decoded.data ?? []).map { item -> String in
+            if item.id.hasPrefix("models/") {
+                return String(item.id.dropFirst("models/".count))
+            }
+            return item.id
+        }
         let filtered = ids.filter { id in
             let lower = id.lowercased()
             return !Self.excludedNonChatKeywords.contains { lower.contains($0) }

@@ -46,26 +46,52 @@ public final class VoiceConfigManager: @unchecked Sendable {
         try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)
     }
 
-    /// Resolves the effective API key: prefers the dedicated voice key, or falls back to the
-    /// shared Refine OpenAI API key when `reuseRefineAPIKey` is enabled on OpenAI endpoints.
+    /// Resolves the effective API key: prefers the dedicated voice key, or reuses the shared
+    /// Refine API key when `reuseRefineAPIKey` is enabled and the Refine endpoint matches the voice provider
+    /// (so a single `GEMINI_API_KEY` seamlessly powers both Gemini Live Voice and Gemini 3.8 Flash Refine!).
     public func effectiveAPIKey(fallbackRefineKey: String? = nil) -> String? {
         if let dedicated = readDedicatedVoiceAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines),
            !dedicated.isEmpty {
             return dedicated
         }
-        let config = activeConfig
-        if config.reuseRefineAPIKey && config.engine != .geminiTranscribe && config.engine != .appleOnDevice {
-            if let fallback = fallbackRefineKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !fallback.isEmpty {
-                return fallback
-            }
-            if let storedRefine = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !storedRefine.isEmpty {
-                return storedRefine
-            }
+        return resolvedSharedRefineKey(for: activeConfig, fallbackRefineKey: fallbackRefineKey)
+    }
+
+    /// Checks whether a candidate Refine API key is provider-compatible with `voiceConfig`.
+    private func resolvedSharedRefineKey(
+        for voiceConfig: VoiceServiceConfig,
+        fallbackRefineKey: String?
+    ) -> String? {
+        guard voiceConfig.reuseRefineAPIKey, voiceConfig.engine.requiresNetwork else {
+            return nil
         }
-        return nil
+        let candidate: String?
+        if let fallback = fallbackRefineKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fallback.isEmpty {
+            candidate = fallback
+        } else if let storedRefine = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !storedRefine.isEmpty {
+            candidate = storedRefine
+        } else {
+            candidate = nil
+        }
+
+        guard let key = candidate, !key.isEmpty else { return nil }
+
+        let savedRefineConfig = Self.loadRefineConfig(from: storage)
+        if voiceConfig.engine.isGoogleGemini {
+            if let refine = savedRefineConfig {
+                return refine.isGoogleGeminiEndpoint ? key : nil
+            }
+            // No saved refine config yet: accept Google AI Studio keys (`AIza...`), never leak OpenAI `sk-` keys.
+            return key.hasPrefix("sk-") ? nil : key
+        } else {
+            if let refine = savedRefineConfig, refine.isGoogleGeminiEndpoint {
+                return nil
+            }
+            return key.hasPrefix("AIza") ? nil : key
+        }
     }
 
     public func requiresConsent(for config: VoiceServiceConfig? = nil) -> Bool {
@@ -133,15 +159,8 @@ public final class VoiceConfigManager: @unchecked Sendable {
         let resolvedKey: String?
         if !trimmedDraftKey.isEmpty {
             resolvedKey = trimmedDraftKey
-        } else if draftConfig.reuseRefineAPIKey && draftConfig.engine != .geminiTranscribe && draftConfig.engine != .appleOnDevice {
-            let fallback = fallbackRefineKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let fallback, !fallback.isEmpty {
-                resolvedKey = fallback
-            } else {
-                resolvedKey = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)
-            }
         } else {
-            resolvedKey = nil
+            resolvedKey = resolvedSharedRefineKey(for: draftConfig, fallbackRefineKey: fallbackRefineKey)
         }
 
         do {
@@ -201,6 +220,13 @@ public final class VoiceConfigManager: @unchecked Sendable {
             return nil
         }
         return try? JSONDecoder().decode(VoiceServiceConfig.self, from: data)
+    }
+
+    private static func loadRefineConfig(from storage: ConfigStorage) -> ServiceConfig? {
+        guard let data = storage.data(forKey: SmallDiffStorageKeys.activeServiceConfig) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(ServiceConfig.self, from: data)
     }
 
     private static func loadConsentedOrigins(from storage: ConfigStorage) -> Set<String> {

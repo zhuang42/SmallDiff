@@ -140,9 +140,9 @@ struct MacSettingsView: View {
 
                 providerCard(
                     kind: .openAICompatible,
-                    title: "OpenAI API",
-                    subtitle: "Custom / Cloud",
-                    icon: "network"
+                    title: "Cloud API",
+                    subtitle: "Gemini / OpenAI",
+                    icon: "sparkles"
                 )
             }
         }
@@ -302,11 +302,18 @@ struct MacSettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("API Key (Optional, stored in Keychain)")
+                Text(baseURLString.lowercased().contains("googleapis.com")
+                     ? "Gemini API Key (shared with SayKey Voice)"
+                     : "API Key (Optional, stored in Keychain)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                SecureField("Leave empty for local Ollama", text: $apiKey)
-                    .textFieldStyle(.roundedBorder)
+                SecureField(
+                    baseURLString.lowercased().contains("googleapis.com")
+                        ? "Paste Google AI Studio key (AIza…)"
+                        : "Leave empty for local Ollama",
+                    text: $apiKey
+                )
+                .textFieldStyle(.roundedBorder)
             }
         }
         .padding(12)

@@ -1,19 +1,27 @@
 import Carbon.HIToolbox
 import Foundation
 
-/// Registers a lightweight global keyboard shortcut (`Option + Shift + R`) via Carbon `RegisterEventHotKey`
-/// so users can refine their current selection directly from the keyboard without touching the mouse.
+/// Registers lightweight global keyboard shortcuts via Carbon `RegisterEventHotKey`:
+/// - `Option + Shift + R`: Refine selection / current sentence
+/// - `Option + Shift + V`: SayKey Live voice dictation or single-pass voice edit on selection
 /// Does not require Input Monitoring permission.
 final class GlobalHotkeyManager {
     private static let signature: OSType = 0x534D4446 // 'SMDF'
-    private static let hotkeyIDValue: UInt32 = 1
+    private static let refineHotkeyIDValue: UInt32 = 1
+    private static let voiceHotkeyIDValue: UInt32 = 2
 
     private var eventHandler: EventHandlerRef?
-    private var hotKeyRef: EventHotKeyRef?
+    private var refineHotKeyRef: EventHotKeyRef?
+    private var voiceHotKeyRef: EventHotKeyRef?
     private let onTrigger: @MainActor () -> Void
+    private let onVoiceTrigger: @MainActor () -> Void
 
-    init(onTrigger: @escaping @MainActor () -> Void) {
+    init(
+        onTrigger: @escaping @MainActor () -> Void,
+        onVoiceTrigger: @escaping @MainActor () -> Void = {}
+    ) {
         self.onTrigger = onTrigger
+        self.onVoiceTrigger = onVoiceTrigger
     }
 
     deinit {
@@ -21,11 +29,11 @@ final class GlobalHotkeyManager {
     }
 
     var isRegistered: Bool {
-        hotKeyRef != nil
+        refineHotKeyRef != nil
     }
 
     func register() {
-        guard hotKeyRef == nil else { return }
+        guard refineHotKeyRef == nil else { return }
 
         var eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
@@ -46,15 +54,23 @@ final class GlobalHotkeyManager {
                 &pressedID
             )
             guard status == noErr,
-                  pressedID.signature == GlobalHotkeyManager.signature,
-                  pressedID.id == GlobalHotkeyManager.hotkeyIDValue else {
+                  pressedID.signature == GlobalHotkeyManager.signature else {
                 return OSStatus(eventNotHandledErr)
             }
             let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-            Task { @MainActor in
-                manager.onTrigger()
+            if pressedID.id == GlobalHotkeyManager.refineHotkeyIDValue {
+                Task { @MainActor in
+                    manager.onTrigger()
+                }
+                return noErr
             }
-            return noErr
+            if pressedID.id == GlobalHotkeyManager.voiceHotkeyIDValue {
+                Task { @MainActor in
+                    manager.onVoiceTrigger()
+                }
+                return noErr
+            }
+            return OSStatus(eventNotHandledErr)
         }
 
         let installStatus = InstallEventHandler(
@@ -67,26 +83,41 @@ final class GlobalHotkeyManager {
         )
         guard installStatus == noErr else { return }
 
-        let hotKeyID = EventHotKeyID(signature: Self.signature, id: Self.hotkeyIDValue)
         let modifiers = UInt32(optionKey | shiftKey)
-        let keyCode = UInt32(kVK_ANSI_R)
-        let regStatus = RegisterEventHotKey(
-            keyCode,
+
+        let refineID = EventHotKeyID(signature: Self.signature, id: Self.refineHotkeyIDValue)
+        let regRefine = RegisterEventHotKey(
+            UInt32(kVK_ANSI_R),
             modifiers,
-            hotKeyID,
+            refineID,
             GetApplicationEventTarget(),
             0,
-            &hotKeyRef
+            &refineHotKeyRef
         )
-        if regStatus != noErr {
+        if regRefine != noErr {
             unregister()
+            return
         }
+
+        let voiceID = EventHotKeyID(signature: Self.signature, id: Self.voiceHotkeyIDValue)
+        _ = RegisterEventHotKey(
+            UInt32(kVK_ANSI_V),
+            modifiers,
+            voiceID,
+            GetApplicationEventTarget(),
+            0,
+            &voiceHotKeyRef
+        )
     }
 
     func unregister() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
+        if let voiceHotKeyRef {
+            UnregisterEventHotKey(voiceHotKeyRef)
+            self.voiceHotKeyRef = nil
+        }
+        if let refineHotKeyRef {
+            UnregisterEventHotKey(refineHotKeyRef)
+            self.refineHotKeyRef = nil
         }
         if let eventHandler {
             RemoveEventHandler(eventHandler)

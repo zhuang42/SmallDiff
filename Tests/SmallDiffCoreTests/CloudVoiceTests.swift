@@ -71,15 +71,19 @@ final class CloudVoiceTests: XCTestCase {
         XCTAssertFalse(prompt.contains("SecretProjectX"), "Terms with allowCloud == false must never leave the device")
     }
 
-    func testVoiceConfigManagerPersistenceLexiconAndFallbackRefineKey() throws {
+    func testVoiceConfigManagerPersistenceLexiconAndUnifiedGeminiKey() throws {
         let storage = InMemoryConfigStorage()
         let secrets = InMemorySecretStore()
-        try secrets.saveSecret("sk-shared-refine-key", forAccount: SmallDiffStorageKeys.apiKeyAccount)
+
+        // 1. Default voice engine is Google Gemini Live 1; entering ONE Google Gemini key in Refine shares it automatically.
+        let refineData = try JSONEncoder().encode(ServiceConfig.googleGeminiDefault)
+        storage.set(refineData, forKey: SmallDiffStorageKeys.activeServiceConfig)
+        try secrets.saveSecret("AIza-shared-gemini-key", forAccount: SmallDiffStorageKeys.apiKeyAccount)
 
         let manager = VoiceConfigManager(storage: storage, secretStore: secrets)
-        XCTAssertEqual(manager.activeConfig.engine, .openAITranscribe)
-        // Reuses Refine OpenAI key when no dedicated voice key is stored
-        XCTAssertEqual(manager.effectiveAPIKey(), "sk-shared-refine-key")
+        XCTAssertEqual(manager.activeConfig.engine, .geminiLive)
+        XCTAssertEqual(manager.activeConfig.modelName, "gemini-transcribe-live-1")
+        XCTAssertEqual(manager.effectiveAPIKey(), "AIza-shared-gemini-key")
         XCTAssertTrue(manager.requiresConsent())
 
         // Record origin consent
@@ -96,11 +100,21 @@ final class CloudVoiceTests: XCTestCase {
         XCTAssertEqual(reloaded.activeConfig.lexicon.count, 2)
         XCTAssertEqual(reloaded.activeConfig.cloudApprovedKeywords(), ["QuickNote"])
 
-        // Switching to Gemini must NOT reuse the OpenAI Refine key
-        var geminiCfg = VoiceServicePreset.geminiTranscribe1.config(preserving: reloaded.activeConfig)
-        geminiCfg.transcriptionMode = .verbatim
-        try reloaded.save(config: geminiCfg, dedicatedAPIKey: "AIza-gemini-test", updateAPIKey: true)
-        XCTAssertEqual(reloaded.effectiveAPIKey(), "AIza-gemini-test")
+        // 2. Switching to OpenAI must NOT leak the Google Gemini Refine key!
+        let openAICfg = VoiceServicePreset.openAIGPTTranscribe.config(preserving: reloaded.activeConfig)
+        try reloaded.save(config: openAICfg, dedicatedAPIKey: "", updateAPIKey: true)
+        XCTAssertNil(reloaded.effectiveAPIKey(), "Google Gemini Refine key must never leak to OpenAI voice endpoints")
+
+        // 3. Reverse direction: a dedicated Gemini Voice key also powers Gemini 3.8 Flash Refine when Refine key is blank!
+        try secrets.deleteSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)
+        let geminiLiveCfg = VoiceServicePreset.geminiLive1.config(preserving: reloaded.activeConfig)
+        try reloaded.save(config: geminiLiveCfg, dedicatedAPIKey: "AIza-voice-only-key", updateAPIKey: true)
+        let serviceMgr = ServiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: .googleGeminiDefault
+        )
+        XCTAssertEqual(serviceMgr.effectiveAPIKey(), "AIza-voice-only-key")
     }
 
     #if canImport(Network)
@@ -166,12 +180,12 @@ final class CloudVoiceTests: XCTestCase {
         XCTAssertEqual(result.detectedLanguages, ["zh", "en"])
     }
 
-    func testGeminiTranscribe1OverRealLoopbackTCP() async throws {
+    func testGeminiTranscribe1ZDRAndVoiceEditingOverRealLoopbackTCP() async throws {
         let samples = makeSpeechSamples(durationSeconds: 1.2)
         let wavData = WAVEncoder.encodePCM16Mono(samples: samples)
 
         let server = try LoopbackTestHTTPServer { req in
-            if req.method == "GET" && req.path == "/v1beta/models/gemini-transcribe-1" {
+            if req.method == "GET" && (req.path == "/v1beta/models/gemini-transcribe-1" || req.path == "/v1beta/models/gemini-transcribe-live-1") {
                 XCTAssertEqual(req.headers["x-goog-api-key"], "AIza-test-gemini-key")
                 return .init(body: #"{"name":"models/gemini-transcribe-1"}"#)
             }
@@ -181,6 +195,10 @@ final class CloudVoiceTests: XCTestCase {
                     return .init(statusCode: 400, body: #"{"error":{"message":"invalid json"}}"#)
                 }
                 XCTAssertEqual(json["model"] as? String, "gemini-transcribe-1")
+                // Zero Data Retention guarantees
+                XCTAssertEqual(json["store"] as? Bool, false)
+                XCTAssertEqual(json["background"] as? Bool, false)
+
                 let input = json["input"] as? [[String: Any]]
                 XCTAssertEqual(input?.first?["type"] as? String, "audio")
                 XCTAssertEqual(input?.first?["mime_type"] as? String, "audio/wav")
@@ -190,8 +208,14 @@ final class CloudVoiceTests: XCTestCase {
                 let tConfig = genConfig?["transcription_config"] as? [String: Any]
                 let mode = tConfig?["mode"] as? [String: Any]
                 XCTAssertEqual(mode?["type"] as? String, "smart")
-                XCTAssertEqual(tConfig?["custom_vocabulary"] as? [String], ["SmallDiff", "cargo test"])
 
+                if let sourceText = mode?["source_text"] as? String {
+                    XCTAssertEqual(sourceText, "The meeting is at 2 PM tomorrow.")
+                    XCTAssertEqual(tConfig?["custom_vocabulary"] as? [String], ["SmallDiff", "cargo test", "retry_count"])
+                    return .init(body: #"{"outputs":[{"type":"text","text":"The meeting is at 3:30 PM tomorrow."}],"detected_languages":["en"]}"#)
+                }
+
+                XCTAssertEqual(tConfig?["custom_vocabulary"] as? [String], ["SmallDiff", "cargo test"])
                 return .init(body: #"{"outputs":[{"type":"text","text":"这个 PR 先跑一下 cargo test，然后合并到 SmallDiff main 分支。"}],"detected_languages":["zh","en"]}"#)
             }
             return .init(statusCode: 404, body: #"{"error":{"message":"not found"}}"#)
@@ -224,6 +248,27 @@ final class CloudVoiceTests: XCTestCase {
         )
         XCTAssertEqual(result.text, "这个 PR 先跑一下 cargo test，然后合并到 SmallDiff main 分支。")
         XCTAssertEqual(result.detectedLanguages, ["zh", "en"])
+
+        // Single-pass Voice Editing (`source_text`) + automatic unary fallback from `.geminiLive`
+        let liveFallbackConfig = VoiceServiceConfig(
+            engine: .geminiLive,
+            baseURLString: "http://127.0.0.1:\(port)",
+            modelName: "gemini-transcribe-live-1",
+            transcriptionMode: .smart,
+            lexicon: config.lexicon
+        )
+        let liveCheck = try await client.testVoiceConnection(config: liveFallbackConfig, apiKey: "AIza-test-gemini-key")
+        XCTAssertEqual(liveCheck.modelName, "gemini-transcribe-live-1")
+
+        let editResult = try await client.transcribe(
+            audioWAVData: wavData,
+            audioDurationSeconds: 1.2,
+            config: liveFallbackConfig,
+            apiKey: "AIza-test-gemini-key",
+            sourceText: "The meeting is at 2 PM tomorrow.",
+            contextTerms: ["retry_count"]
+        )
+        XCTAssertEqual(editResult.text, "The meeting is at 3:30 PM tomorrow.")
     }
 
     func testCloudVoiceHandlesUnauthorizedAndHallucinationRejection() async throws {

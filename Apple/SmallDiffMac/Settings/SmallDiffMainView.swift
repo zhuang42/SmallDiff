@@ -4,6 +4,7 @@ import SmallDiffCore
 
 enum SmallDiffMainTab: String, CaseIterable, Identifiable {
     case overview
+    case voice
     case playground
     case model
 
@@ -12,6 +13,7 @@ enum SmallDiffMainTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .overview: return "Status"
+        case .voice: return "Voice"
         case .playground: return "Try It"
         case .model: return "Model"
         }
@@ -20,6 +22,7 @@ enum SmallDiffMainTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .overview: return "checkmark.shield"
+        case .voice: return "mic.fill"
         case .playground: return "text.badge.checkmark"
         case .model: return "cpu"
         }
@@ -43,6 +46,12 @@ struct SmallDiffMainView: View {
                 switch coordinator.selectedMainTab {
                 case .overview:
                     statusTab
+                case .voice:
+                    MacVoiceSettingsView(
+                        voiceConfigManager: coordinator.voiceConfigManager,
+                        refineConfigManager: coordinator.configManager,
+                        onVoiceConfigUpdated: { coordinator.handleVoiceConfigUpdated() }
+                    )
                 case .playground:
                     TryItPlaygroundView(
                         coordinator: coordinator,
@@ -100,7 +109,7 @@ struct SmallDiffMainView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 256)
+            .frame(width: 332)
         }
         .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
         .padding(.vertical, 12)
@@ -407,22 +416,33 @@ struct SmallDiffMainView: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text("Global Shortcut")
+                    Text("Global Shortcuts")
                         .font(.subheadline.weight(.medium))
-                    Text("Refines selection, grabs current sentence, or opens a ready Proactive chip. N style · D diff · ↩ replace.")
+                    Text("Refine selection/sentence (⌥⇧R) or SayKey live dictation & voice edit (⌥⇧V).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 10)
-                Text("⌥ ⇧ R")
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        Color.secondary.opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
-                    )
+                HStack(spacing: 5) {
+                    Text("⌥ ⇧ R")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            Color.secondary.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
+                        )
+                    Text("⌥ ⇧ V")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            Color.accentColor.opacity(0.13),
+                            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
+                        )
+                }
             }
         }
         .padding(11)

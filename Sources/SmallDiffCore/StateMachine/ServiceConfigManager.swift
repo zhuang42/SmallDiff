@@ -51,6 +51,33 @@ public final class ServiceConfigManager: @unchecked Sendable {
         try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)
     }
 
+    /// Resolves the active Refine API key, seamlessly falling back to the stored Gemini/OpenAI Voice API key
+    /// when provider endpoints match so users only ever enter one Google AI Studio API key.
+    public func effectiveAPIKey(for config: ServiceConfig? = nil) -> String? {
+        if let direct = readAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+            return direct
+        }
+        let target = config ?? activeConfig
+        guard target.provider == .openAICompatible else { return nil }
+        guard let voiceKey = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !voiceKey.isEmpty else {
+            return nil
+        }
+        let savedVoiceConfig = Self.loadVoiceConfig(from: storage)
+        if target.isGoogleGeminiEndpoint {
+            if let voice = savedVoiceConfig {
+                return voice.engine.isGoogleGemini ? voiceKey : nil
+            }
+            return voiceKey.hasPrefix("sk-") ? nil : voiceKey
+        } else {
+            if let voice = savedVoiceConfig, voice.engine.isGoogleGemini {
+                return nil
+            }
+            return voiceKey.hasPrefix("AIza") ? nil : voiceKey
+        }
+    }
+
     public func hasConsented(toOrigin originKey: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -81,10 +108,16 @@ public final class ServiceConfigManager: @unchecked Sendable {
         draftConfig: ServiceConfig,
         draftAPIKey: String?
     ) async -> Result<ConnectionTestResult, RefineError> {
-        let normalizedKey = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDraft = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveDraftKey: String?
+        if let trimmedDraft, !trimmedDraft.isEmpty {
+            effectiveDraftKey = trimmedDraft
+        } else {
+            effectiveDraftKey = effectiveAPIKey(for: draftConfig)
+        }
         do {
-            let result = try await client.testConnection(config: draftConfig, apiKey: normalizedKey)
-            try persistActive(config: draftConfig, apiKey: normalizedKey)
+            let result = try await client.testConnection(config: draftConfig, apiKey: effectiveDraftKey)
+            try persistActive(config: draftConfig, apiKey: trimmedDraft)
             return .success(result)
         } catch let error as RefineError {
             return .failure(error)
@@ -98,9 +131,10 @@ public final class ServiceConfigManager: @unchecked Sendable {
         draftConfig: ServiceConfig,
         draftAPIKey: String?
     ) async -> Result<ConnectionTestResult, RefineError> {
-        let normalizedKey = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDraft = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveDraftKey = (trimmedDraft?.isEmpty == false) ? trimmedDraft : effectiveAPIKey(for: draftConfig)
         do {
-            let result = try await client.testConnection(config: draftConfig, apiKey: normalizedKey)
+            let result = try await client.testConnection(config: draftConfig, apiKey: effectiveDraftKey)
             return .success(result)
         } catch let error as RefineError {
             return .failure(error)
@@ -114,9 +148,10 @@ public final class ServiceConfigManager: @unchecked Sendable {
         draftConfig: ServiceConfig,
         draftAPIKey: String?
     ) async -> Result<[DiscoveredModel], RefineError> {
-        let normalizedKey = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDraft = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveDraftKey = (trimmedDraft?.isEmpty == false) ? trimmedDraft : effectiveAPIKey(for: draftConfig)
         do {
-            let models = try await client.listModels(config: draftConfig, apiKey: normalizedKey)
+            let models = try await client.listModels(config: draftConfig, apiKey: effectiveDraftKey)
             return .success(models)
         } catch let error as RefineError {
             return .failure(error)
@@ -180,6 +215,13 @@ public final class ServiceConfigManager: @unchecked Sendable {
             return nil
         }
         return try? JSONDecoder().decode(ServiceConfig.self, from: data)
+    }
+
+    private static func loadVoiceConfig(from storage: ConfigStorage) -> VoiceServiceConfig? {
+        guard let data = storage.data(forKey: SmallDiffStorageKeys.voiceServiceConfig) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(VoiceServiceConfig.self, from: data)
     }
 
     private static func loadConsentedOrigins(from storage: ConfigStorage) -> Set<String> {

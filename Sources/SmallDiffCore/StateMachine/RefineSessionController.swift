@@ -330,7 +330,7 @@ public final class RefineSessionController {
         selectionBecameStaleDuringLoad = initiallyStale
         state = .loading(anchor: anchor, requestID: requestID)
 
-        let apiKey = configManager.readAPIKey()
+        let apiKey = configManager.effectiveAPIKey(for: config)
         let client = self.client
 
         inFlightTask = Task { [weak self] in

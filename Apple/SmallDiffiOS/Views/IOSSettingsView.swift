@@ -66,7 +66,7 @@ struct IOSSettingsView: View {
                 } header: {
                     Text("SayKey Voice Input")
                 } footer: {
-                    Text("Configure OpenAI gpt-transcribe, Google Gemini Transcribe 1, or Apple On-Device fallback and your mixed ZH+EN personal lexicon.")
+                    Text("One Google AI Studio API key powers both Google Gemini Live 1 real-time voice and Gemini 3.8 Flash English Refine.")
                 }
 
                 Section {
@@ -146,7 +146,12 @@ struct IOSSettingsView: View {
                         }
                     }
 
-                    SecureField("API Key (Optional, Keychain)", text: $apiKey)
+                    SecureField(
+                        baseURLString.lowercased().contains("googleapis.com")
+                            ? "Gemini API Key (AIza…, shared with Voice)"
+                            : "API Key (Optional, Keychain)",
+                        text: $apiKey
+                    )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }

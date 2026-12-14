@@ -41,6 +41,7 @@ public struct DiscoveredModel: Equatable, Identifiable, Sendable {
 }
 
 public enum ServicePreset: String, CaseIterable, Identifiable, Sendable {
+    case googleGemini
     case localOllama
     case lanOllama
     case openAI
@@ -51,15 +52,16 @@ public enum ServicePreset: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public static let macPresets: [ServicePreset] = [
-        .appleOnDevice, .localOllama, .openAI, .openRouter, .lmStudio
+        .appleOnDevice, .googleGemini, .localOllama, .openAI, .openRouter, .lmStudio
     ]
 
     public static let iOSPresets: [ServicePreset] = [
-        .openAI, .lanOllama, .openRouter
+        .googleGemini, .openAI, .lanOllama, .openRouter
     ]
 
     public var displayName: String {
         switch self {
+        case .googleGemini: return "Google Gemini (3.8 Flash)"
         case .localOllama: return "Local Ollama (Mac)"
         case .lanOllama: return "Mac Ollama (LAN)"
         case .openAI: return "OpenAI"
@@ -71,6 +73,8 @@ public enum ServicePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var config: ServiceConfig {
         switch self {
+        case .googleGemini:
+            return .googleGeminiDefault
         case .localOllama:
             return ServiceConfig(provider: .ollama, baseURLString: "http://127.0.0.1:11434", modelName: "gemma4:e4b")
         case .lanOllama:
@@ -140,10 +144,26 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         return EndpointTrust.classify(url: url) == .loopback
     }
 
+    public var isGoogleGeminiEndpoint: Bool {
+        guard provider == .openAICompatible, let host = normalizedBaseURL?.host?.lowercased() else {
+            return false
+        }
+        return host.contains("googleapis.com")
+    }
+
     public static let appleOnDeviceDefault = ServiceConfig(
         provider: .appleOnDevice,
         baseURLString: "apple://on-device",
         modelName: "Apple System Language Model",
+        timeoutSeconds: 15,
+        defaultStyle: .minimal,
+        proactiveEnabled: false
+    )
+
+    public static let googleGeminiDefault = ServiceConfig(
+        provider: .openAICompatible,
+        baseURLString: "https://generativelanguage.googleapis.com/v1beta/openai",
+        modelName: "gemini-3.8-flash",
         timeoutSeconds: 15,
         defaultStyle: .minimal,
         proactiveEnabled: false
@@ -160,8 +180,8 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
 
     public static let iOSDefault = ServiceConfig(
         provider: .openAICompatible,
-        baseURLString: "https://api.openai.com/v1",
-        modelName: "gpt-6-luna",
+        baseURLString: "https://generativelanguage.googleapis.com/v1beta/openai",
+        modelName: "gemini-3.8-flash",
         timeoutSeconds: 15
     )
 

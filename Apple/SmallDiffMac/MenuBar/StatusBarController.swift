@@ -92,6 +92,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         refineNowItem.isEnabled = coordinator.isAccessibilityTrusted && coordinator.isEnabled
         menu.addItem(refineNowItem)
 
+        let voiceNowItem = NSMenuItem(
+            title: "SayKey Voice Dictate / Edit",
+            action: #selector(handleVoiceNow),
+            keyEquivalent: "v"
+        )
+        voiceNowItem.keyEquivalentModifierMask = [.option, .shift]
+        voiceNowItem.target = self
+        voiceNowItem.isEnabled = coordinator.isAccessibilityTrusted
+        menu.addItem(voiceNowItem)
+
         let toggleItem = NSMenuItem(
             title: "Enable Selection Refine",
             action: #selector(handleToggleEnabled),
@@ -163,6 +173,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         openHomeItem.target = self
         menu.addItem(openHomeItem)
 
+        let voiceSettingsItem = NSMenuItem(
+            title: "SayKey Voice Settings…",
+            action: #selector(handleOpenVoiceSettings),
+            keyEquivalent: ""
+        )
+        voiceSettingsItem.target = self
+        menu.addItem(voiceSettingsItem)
+
         let tryItItem = NSMenuItem(
             title: "Try It Playground…",
             action: #selector(handleOpenPlayground),
@@ -218,6 +236,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         coordinator.triggerManualRefine()
     }
 
+    @objc private func handleVoiceNow() {
+        coordinator.triggerManualVoice()
+    }
+
     @objc private func handleToggleEnabled() {
         coordinator.isEnabled.toggle()
         refreshAppearance()
@@ -244,6 +266,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func handleOpenHome() {
         coordinator.showMainWindow(tab: .overview)
+    }
+
+    @objc private func handleOpenVoiceSettings() {
+        coordinator.showMainWindow(tab: .voice)
     }
 
     @objc private func handleOpenPlayground() {

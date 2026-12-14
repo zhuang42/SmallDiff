@@ -287,8 +287,11 @@ final class FloatingPanelController {
     private let proactiveController: ProactiveSuggestionController?
     private let monitor: AXSelectionMonitor
     private let replacer: MacTextReplacer
+    private let voiceConfigManager: VoiceConfigManager?
+    private let voiceRecorder: MacVoiceRecorder?
     private let activeModelLabelProvider: () -> String
     private let isProactiveEnabledProvider: () -> Bool
+    private let onOpenVoiceSettings: () -> Void
 
     private var pillPanel: NonActivatingPanel?
     private var pillHostingView: FirstMouseHostingView<RefinePillView>?
@@ -296,6 +299,8 @@ final class FloatingPanelController {
     private var proactiveChipHostingView: FirstMouseHostingView<ProactiveChipView>?
     private var previewPanel: NonActivatingPanel?
     private var previewHostingView: FirstMouseHostingView<PreviewPopoverView>?
+    private var voiceHUDPanel: NonActivatingPanel?
+    private var voiceHUDHostingView: FirstMouseHostingView<VoiceHUDView>?
     private var toastPanel: NonActivatingPanel?
     private var toastHideWorkItem: DispatchWorkItem?
     private var keyInterceptor: PreviewKeyInterceptor?
@@ -303,6 +308,8 @@ final class FloatingPanelController {
 
     private var latestSnapshot: MacSelectionSnapshot?
     private var capturedSnapshot: MacSelectionSnapshot?
+    private var capturedVoiceSnapshot: MacSelectionSnapshot?
+    private var capturedVoicePID: pid_t?
     private var activePopoverAnchorSession: PopoverAnchorSession?
     private var lastPillAnchorRect: CGRect?
 
@@ -319,15 +326,21 @@ final class FloatingPanelController {
         proactiveController: ProactiveSuggestionController? = nil,
         monitor: AXSelectionMonitor,
         replacer: MacTextReplacer = MacTextReplacer(),
+        voiceConfigManager: VoiceConfigManager? = nil,
+        voiceRecorder: MacVoiceRecorder? = nil,
         activeModelLabelProvider: @escaping () -> String = { "" },
-        isProactiveEnabledProvider: @escaping () -> Bool = { false }
+        isProactiveEnabledProvider: @escaping () -> Bool = { false },
+        onOpenVoiceSettings: @escaping () -> Void = {}
     ) {
         self.session = session
         self.proactiveController = proactiveController
         self.monitor = monitor
         self.replacer = replacer
+        self.voiceConfigManager = voiceConfigManager
+        self.voiceRecorder = voiceRecorder
         self.activeModelLabelProvider = activeModelLabelProvider
         self.isProactiveEnabledProvider = isProactiveEnabledProvider
+        self.onOpenVoiceSettings = onOpenVoiceSettings
 
         self.session.onStateChange = { [weak self] newState in
             self?.handleSessionStateChange(newState)
@@ -341,6 +354,9 @@ final class FloatingPanelController {
         }
         self.proactiveController?.onStateChange = { [weak self] newState in
             self?.handleProactiveStateChange(newState)
+        }
+        self.voiceRecorder?.onStateChange = { [weak self] newState in
+            self?.handleVoiceHUDStateChange(newState)
         }
         self.monitor.onSnapshotChanged = { [weak self] snapshot in
             self?.handleSelectionSnapshot(snapshot)
@@ -396,6 +412,7 @@ final class FloatingPanelController {
         proactiveController?.notifyContextChanged()
         hideProactiveChip()
         activeProactiveCandidate = nil
+        cancelVoiceTurn()
         session.dismiss()
         hidePill()
         hidePreview()
@@ -413,11 +430,53 @@ final class FloatingPanelController {
         }
     }
 
+    /// Invoked by global shortcut (`Option + Shift + V`), menu bar, or the Pill's Mic button.
+    /// - If already recording: finishes & applies (Word Diff preview for voice edit, caret insert for dictation).
+    /// - If editable text is selected: launches Single-Pass Voice Editing (`source_text`).
+    /// - Otherwise: launches real-time bilingual Live Voice Dictation at the current caret.
+    func triggerVoiceFromHotkey() {
+        guard let voiceRecorder else { return }
+
+        if voiceRecorder.hudState.isConnectingOrListening {
+            finishVoiceTurn()
+            return
+        }
+
+        if IsSecureEventInputEnabled() {
+            showToast("Voice dictation is disabled inside password fields.")
+            return
+        }
+
+        cancelProactiveTimers()
+        proactiveController?.notifyContextChanged()
+        hideProactiveChip()
+        activeProactiveCandidate = nil
+        session.dismiss()
+        hidePreview()
+        hidePill()
+        hideToast()
+
+        let probe = monitor.probeCurrentSelectionSync()
+        if case .found(let snapshot) = probe {
+            capturedVoiceSnapshot = snapshot
+            capturedVoicePID = snapshot.pid
+            voiceRecorder.requestConsentOrStart(
+                sourceText: snapshot.selectedText,
+                contextSnippet: snapshot.selectedText
+            )
+        } else {
+            capturedVoiceSnapshot = nil
+            capturedVoicePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            voiceRecorder.requestConsentOrStart(sourceText: nil)
+        }
+    }
+
     /// Invoked by global shortcut (`Option + Shift + R`) or menu bar "Refine Selection Now".
     /// If a Proactive suggestion is already pre-computed for the live sentence, promotes it in 0ms;
     /// otherwise strictly respects live probe results without falling back to stale snapshots.
     func triggerRefineFromHotkey() {
         guard !session.state.isLoading else { return }
+        cancelVoiceTurn()
 
         if activateProactiveSuggestion() {
             return
@@ -783,6 +842,18 @@ final class FloatingPanelController {
     }
 
     private func handleEnterKey() {
+        if let voiceRecorder, voiceRecorder.hudState.isVisible {
+            switch voiceRecorder.hudState {
+            case .awaitingExternalConsent:
+                approveVoiceConsent()
+            case .connecting, .listening:
+                finishVoiceTurn()
+            default:
+                break
+            }
+            return
+        }
+
         switch session.state {
         case .preview(_, let outcome, _, let isStale):
             guard !isStale else { return }
@@ -796,6 +867,14 @@ final class FloatingPanelController {
         default:
             break
         }
+    }
+
+    private func handleEscapeKey() {
+        if let voiceRecorder, voiceRecorder.hudState.isVisible {
+            cancelVoiceTurn()
+            return
+        }
+        cancelSession()
     }
 
     private func approveExternalConsent() {
@@ -820,12 +899,219 @@ final class FloatingPanelController {
         hidePreview()
     }
 
+    // MARK: - SayKey Live Voice & Single-Pass Voice Editing
+
+    private func triggerVoiceEditFromPill() {
+        let pillFrame = (pillPanel?.isVisible == true) ? pillPanel?.frame : nil
+        let probe = monitor.probeCurrentSelectionSync()
+        guard case .found(let snapshot) = probe else {
+            triggerVoiceFromHotkey()
+            return
+        }
+        guard let voiceRecorder else { return }
+
+        cancelProactiveTimers()
+        proactiveController?.notifyContextChanged()
+        hideProactiveChip()
+        activeProactiveCandidate = nil
+        session.dismiss()
+        hidePreview()
+        hidePill()
+        hideToast()
+
+        lastPillAnchorRect = pillFrame
+        capturedVoiceSnapshot = snapshot
+        capturedVoicePID = snapshot.pid
+        voiceRecorder.requestConsentOrStart(
+            sourceText: snapshot.selectedText,
+            contextSnippet: snapshot.selectedText
+        )
+    }
+
+    private func approveVoiceConsent() {
+        voiceRecorder?.approveConsentAndStart()
+    }
+
+    private func retryVoiceTurn() {
+        guard let voiceRecorder else { return }
+        voiceRecorder.startRecording(
+            sourceText: capturedVoiceSnapshot?.selectedText,
+            contextSnippet: capturedVoiceSnapshot?.selectedText
+        )
+    }
+
+    private func cancelVoiceTurn() {
+        voiceRecorder?.cancel()
+        capturedVoiceSnapshot = nil
+        capturedVoicePID = nil
+        hideVoiceHUD()
+    }
+
+    private func finishVoiceTurn() {
+        guard let voiceRecorder else { return }
+        let voiceSnapshot = capturedVoiceSnapshot
+        let voicePID = capturedVoicePID
+        let voiceAnchorBounds = voiceSnapshot?.selectionBoundsAppKit ?? lastPillAnchorRect
+
+        Task { @MainActor [weak self] in
+            let result = await voiceRecorder.stopAndFinalize()
+            guard let self else { return }
+            switch result {
+            case .success(let transcription):
+                self.capturedVoiceSnapshot = nil
+                self.capturedVoicePID = nil
+                self.hideVoiceHUD()
+
+                if let voiceSnapshot {
+                    // Single-pass Voice Edit -> promote straight into SmallDiff's Word Diff Preview Popover!
+                    let original = voiceSnapshot.selectedText
+                    let revised = transcription.text
+                    let outcome: RefineOutcome
+                    if revised == original {
+                        outcome = .looksGood
+                    } else {
+                        outcome = .refined(
+                            original: original,
+                            revised: revised,
+                            segments: WordDiffEngine.diff(original: original, revised: revised)
+                        )
+                    }
+                    self.lastPillAnchorRect = voiceAnchorBounds
+                    self.activePopoverAnchorSession = nil
+                    self.capturedSnapshot = voiceSnapshot
+                    self.latestSnapshot = voiceSnapshot
+                    _ = self.session.presentPrecomputed(
+                        anchor: voiceSnapshot.toAnchor(),
+                        outcome: outcome,
+                        style: .minimal,
+                        isSecureField: IsSecureEventInputEnabled()
+                    )
+                } else {
+                    // Caret Live Dictation -> insert cleanly into active app with Cmd+Z undo
+                    let spoken = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !spoken.isEmpty else { return }
+                    if let voicePID {
+                        do {
+                            try self.replacer.insertDictatedText(spoken, expectedPID: voicePID)
+                            self.suppressProactiveUntil = Date().addingTimeInterval(1.5)
+                            self.showToast("Inserted via SayKey · ⌘Z to undo")
+                        } catch {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString(spoken, forType: .string)
+                            self.showToast("Copied transcript — target app changed")
+                        }
+                    } else {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(spoken, forType: .string)
+                        self.showToast("Copied SayKey transcript")
+                    }
+                }
+
+            case .failure:
+                // Error state is rendered cleanly inside VoiceHUDView (Retry / Voice Settings).
+                break
+            }
+        }
+    }
+
+    private func handleVoiceHUDStateChange(_ state: MacVoiceHUDState) {
+        if !state.isVisible {
+            hideVoiceHUD()
+            return
+        }
+        hidePill()
+        hideProactiveChip()
+        showOrUpdateVoiceHUD(state: state, near: capturedVoiceSnapshot?.selectionBoundsAppKit)
+    }
+
+    private func showOrUpdateVoiceHUD(state: MacVoiceHUDState, near selectionBounds: CGRect?) {
+        let cfg = voiceConfigManager?.activeConfig ?? .macOSDefault
+        let rootView = VoiceHUDView(
+            state: state,
+            engineBadge: cfg.engine.shortBadge,
+            modeLabel: cfg.transcriptionMode.displayName,
+            onFinish: { [weak self] in self?.finishVoiceTurn() },
+            onCancel: { [weak self] in self?.cancelVoiceTurn() },
+            onApproveConsent: { [weak self] in self?.approveVoiceConsent() },
+            onRetry: { [weak self] in self?.retryVoiceTurn() },
+            onOpenVoiceSettings: { [weak self] in
+                self?.cancelVoiceTurn()
+                self?.onOpenVoiceSettings()
+            }
+        )
+
+        if let hosting = voiceHUDHostingView, let panel = voiceHUDPanel {
+            hosting.rootView = rootView
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            let origin = panelOrigin(near: selectionBounds ?? lastPillAnchorRect, size: size, preferAbove: false)
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            panel.orderFrontRegardless()
+        } else {
+            let hosting = FirstMouseHostingView(rootView: viewOrFallback(rootView))
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            let origin = panelOrigin(near: selectionBounds ?? lastPillAnchorRect, size: size, preferAbove: false)
+            let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: size))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            panel.contentView = hosting
+            panel.orderFrontRegardless()
+            voiceHUDHostingView = hosting
+            voiceHUDPanel = panel
+        }
+
+        updateKeyInterceptorForVoiceHUD(state: state)
+    }
+
+    private func viewOrFallback(_ view: VoiceHUDView) -> VoiceHUDView {
+        view
+    }
+
+    private func updateKeyInterceptorForVoiceHUD(state: MacVoiceHUDState) {
+        let allowKeys: Bool
+        switch state {
+        case .awaitingExternalConsent, .connecting, .listening:
+            allowKeys = true
+        case .finalizing, .error:
+            allowKeys = false
+        case .idle:
+            keyInterceptor?.stop()
+            return
+        }
+
+        let policy = PreviewKeyPolicy(
+            allowEnter: allowKeys,
+            allowEscape: true,
+            allowToggleDiff: false,
+            allowToggleStyle: false
+        )
+        if keyInterceptor == nil {
+            keyInterceptor = PreviewKeyInterceptor(
+                onEnter: { [weak self] in self?.handleEnterKey() },
+                onEscape: { [weak self] in self?.handleEscapeKey() },
+                onToggleDiff: { [weak self] in self?.session.toggleDiff() },
+                onToggleStyle: { [weak self] in self?.toggleStyleFromKeyboard() }
+            )
+        }
+        keyInterceptor?.updatePolicy(policy)
+        keyInterceptor?.start()
+    }
+
+    private func hideVoiceHUD() {
+        voiceHUDPanel?.orderOut(nil)
+        if !session.state.isVisible {
+            keyInterceptor?.stop()
+        }
+    }
+
     // MARK: - Panel Rendering & Positioning
 
     private func handleSessionStateChange(_ state: RefineSessionState) {
         if !state.isVisible {
             hidePreview()
-            if let snapshot = latestSnapshot {
+            if let snapshot = latestSnapshot, voiceRecorder?.hudState.isVisible != true {
                 showPill(near: snapshot.selectionBoundsAppKit)
             }
             return
@@ -838,9 +1124,15 @@ final class FloatingPanelController {
 
     private func showPill(near selectionBounds: CGRect?) {
         if pillPanel == nil {
-            let view = RefinePillView { [weak self] in
-                self?.triggerRefineFromPill()
+            let voiceAction: (() -> Void)? = voiceRecorder == nil ? nil : { [weak self] in
+                self?.triggerVoiceEditFromPill()
             }
+            let view = RefinePillView(
+                onRefine: { [weak self] in
+                    self?.triggerRefineFromPill()
+                },
+                onVoiceEdit: voiceAction
+            )
             let hosting = FirstMouseHostingView(rootView: view)
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
@@ -967,7 +1259,7 @@ final class FloatingPanelController {
         if keyInterceptor == nil {
             keyInterceptor = PreviewKeyInterceptor(
                 onEnter: { [weak self] in self?.handleEnterKey() },
-                onEscape: { [weak self] in self?.cancelSession() },
+                onEscape: { [weak self] in self?.handleEscapeKey() },
                 onToggleDiff: { [weak self] in self?.session.toggleDiff() },
                 onToggleStyle: { [weak self] in self?.toggleStyleFromKeyboard() }
             )

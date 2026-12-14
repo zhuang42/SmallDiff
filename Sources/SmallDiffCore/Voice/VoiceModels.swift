@@ -1,9 +1,10 @@
 import Foundation
 
-/// Speech-to-text provider powering SayKey voice dictation.
+/// Speech-to-text provider powering SayKey voice dictation & single-pass voice editing.
 public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendable, Equatable {
-    case openAITranscribe
+    case geminiLive
     case geminiTranscribe
+    case openAITranscribe
     case openAICompatibleASR
     case appleOnDevice
 
@@ -11,10 +12,12 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var displayName: String {
         switch self {
-        case .openAITranscribe:
-            return "OpenAI gpt-transcribe"
+        case .geminiLive:
+            return "Google Gemini Live 1"
         case .geminiTranscribe:
             return "Google Gemini Transcribe 1"
+        case .openAITranscribe:
+            return "OpenAI gpt-transcribe"
         case .openAICompatibleASR:
             return "OpenAI-Compatible ASR"
         case .appleOnDevice:
@@ -24,10 +27,12 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var shortBadge: String {
         switch self {
+        case .geminiLive:
+            return "Gemini Live · 实时"
+        case .geminiTranscribe:
+            return "Gemini 1 · 中英混杂"
         case .openAITranscribe:
             return "GPT · 中英混杂"
-        case .geminiTranscribe:
-            return "Gemini · 中英混杂"
         case .openAICompatibleASR:
             return "Cloud ASR · 中英"
         case .appleOnDevice:
@@ -37,10 +42,12 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var subtitle: String {
         switch self {
+        case .geminiLive:
+            return "Real-time WebSocket streaming · 88-lang ZH+EN · single-pass voice edit"
+        case .geminiTranscribe:
+            return "93 languages · Zero Data Retention · 1,000 custom terms & voice edit"
         case .openAITranscribe:
             return "ChatGPT Web parity · native ZH+EN code-switching & keywords"
-        case .geminiTranscribe:
-            return "93 languages · up to 1,000 custom terms · Smart cleanup"
         case .openAICompatibleASR:
             return "Groq Whisper, local whisper.cpp, or custom /audio/transcriptions"
         case .appleOnDevice:
@@ -52,8 +59,20 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
         self != .appleOnDevice
     }
 
+    public var isGoogleGemini: Bool {
+        self == .geminiLive || self == .geminiTranscribe
+    }
+
+    public var supportsLiveStreaming: Bool {
+        self == .geminiLive
+    }
+
+    public var supportsVoiceEditing: Bool {
+        self == .geminiLive || self == .geminiTranscribe
+    }
+
     public var supportsSmartMode: Bool {
-        self == .geminiTranscribe || self == .openAITranscribe
+        self == .geminiLive || self == .geminiTranscribe || self == .openAITranscribe
     }
 
     public var supportsCustomKeywords: Bool {
@@ -62,10 +81,10 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var keyLabel: String {
         switch self {
+        case .geminiLive, .geminiTranscribe:
+            return "Gemini API Key"
         case .openAITranscribe:
             return "OpenAI API Key"
-        case .geminiTranscribe:
-            return "Gemini API Key"
         case .openAICompatibleASR:
             return "API Key (Optional for local)"
         case .appleOnDevice:
@@ -93,7 +112,7 @@ public enum VoiceTranscriptionMode: String, Codable, CaseIterable, Identifiable,
     public var shortDescription: String {
         switch self {
         case .smart:
-            return "Cleans filler words and self-corrections while preserving ZH+EN mix."
+            return "Cleans filler words, self-corrections, and enables single-pass voice editing."
         case .verbatim:
             return "Faithful word-for-word transcript with conservative punctuation."
         }
@@ -131,8 +150,9 @@ public struct VoiceLexiconEntry: Identifiable, Codable, Equatable, Sendable {
 }
 
 public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
-    case openAIGPTTranscribe
+    case geminiLive1
     case geminiTranscribe1
+    case openAIGPTTranscribe
     case groqWhisper
     case appleOnDeviceOffline
 
@@ -140,10 +160,12 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
+        case .geminiLive1:
+            return "Gemini Live 1"
+        case .geminiTranscribe1:
+            return "Gemini 1 Batch"
         case .openAIGPTTranscribe:
             return "OpenAI gpt-transcribe"
-        case .geminiTranscribe1:
-            return "Gemini Transcribe 1"
         case .groqWhisper:
             return "Groq Whisper Turbo"
         case .appleOnDeviceOffline:
@@ -153,11 +175,11 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
 
     public func config(preserving existing: VoiceServiceConfig) -> VoiceServiceConfig {
         switch self {
-        case .openAIGPTTranscribe:
+        case .geminiLive1:
             return VoiceServiceConfig(
-                engine: .openAITranscribe,
-                baseURLString: "https://api.openai.com/v1",
-                modelName: "gpt-transcribe",
+                engine: .geminiLive,
+                baseURLString: "https://generativelanguage.googleapis.com",
+                modelName: "gemini-transcribe-live-1",
                 transcriptionMode: existing.transcriptionMode,
                 simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
                 reuseRefineAPIKey: true,
@@ -172,7 +194,19 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 modelName: "gemini-transcribe-1",
                 transcriptionMode: existing.transcriptionMode,
                 simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
-                reuseRefineAPIKey: false,
+                reuseRefineAPIKey: true,
+                autoShareToKeyboard: existing.autoShareToKeyboard,
+                timeoutSeconds: existing.timeoutSeconds,
+                lexicon: existing.lexicon
+            )
+        case .openAIGPTTranscribe:
+            return VoiceServiceConfig(
+                engine: .openAITranscribe,
+                baseURLString: "https://api.openai.com/v1",
+                modelName: "gpt-transcribe",
+                transcriptionMode: existing.transcriptionMode,
+                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
+                reuseRefineAPIKey: true,
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
                 lexicon: existing.lexicon
@@ -217,9 +251,9 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     public var lexicon: [VoiceLexiconEntry]
 
     public init(
-        engine: VoiceEngineKind = .openAITranscribe,
-        baseURLString: String = "https://api.openai.com/v1",
-        modelName: String = "gpt-transcribe",
+        engine: VoiceEngineKind = .geminiLive,
+        baseURLString: String = "https://generativelanguage.googleapis.com",
+        modelName: String = "gemini-transcribe-live-1",
         transcriptionMode: VoiceTranscriptionMode = .smart,
         simplifiedChinesePreferred: Bool = true,
         reuseRefineAPIKey: Bool = true,
@@ -239,13 +273,25 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     }
 
     public static let iOSDefault = VoiceServiceConfig(
-        engine: .openAITranscribe,
-        baseURLString: "https://api.openai.com/v1",
-        modelName: "gpt-transcribe",
+        engine: .geminiLive,
+        baseURLString: "https://generativelanguage.googleapis.com",
+        modelName: "gemini-transcribe-live-1",
         transcriptionMode: .smart,
         simplifiedChinesePreferred: true,
         reuseRefineAPIKey: true,
         autoShareToKeyboard: true,
+        timeoutSeconds: 25,
+        lexicon: []
+    )
+
+    public static let macOSDefault = VoiceServiceConfig(
+        engine: .geminiLive,
+        baseURLString: "https://generativelanguage.googleapis.com",
+        modelName: "gemini-transcribe-live-1",
+        transcriptionMode: .smart,
+        simplifiedChinesePreferred: true,
+        reuseRefineAPIKey: true,
+        autoShareToKeyboard: false,
         timeoutSeconds: 25,
         lexicon: []
     )
@@ -264,9 +310,9 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.engine = try container.decodeIfPresent(VoiceEngineKind.self, forKey: .engine) ?? .openAITranscribe
-        self.baseURLString = try container.decodeIfPresent(String.self, forKey: .baseURLString) ?? "https://api.openai.com/v1"
-        self.modelName = try container.decodeIfPresent(String.self, forKey: .modelName) ?? "gpt-transcribe"
+        self.engine = try container.decodeIfPresent(VoiceEngineKind.self, forKey: .engine) ?? .geminiLive
+        self.baseURLString = try container.decodeIfPresent(String.self, forKey: .baseURLString) ?? "https://generativelanguage.googleapis.com"
+        self.modelName = try container.decodeIfPresent(String.self, forKey: .modelName) ?? "gemini-transcribe-live-1"
         self.transcriptionMode = try container.decodeIfPresent(VoiceTranscriptionMode.self, forKey: .transcriptionMode) ?? .smart
         self.simplifiedChinesePreferred = try container.decodeIfPresent(Bool.self, forKey: .simplifiedChinesePreferred) ?? true
         self.reuseRefineAPIKey = try container.decodeIfPresent(Bool.self, forKey: .reuseRefineAPIKey) ?? true
@@ -321,18 +367,27 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         return url
     }
 
-    /// Returns unique, non-empty canonical terms explicitly marked `allowCloud == true`.
-    public func cloudApprovedKeywords(limit: Int = 50) -> [String] {
+    /// Returns unique, non-empty canonical terms explicitly marked `allowCloud == true`,
+    /// optionally merged with high-signal local identifier context terms (0 extra token cost on Gemini).
+    public func cloudApprovedKeywords(mergingContextTerms contextTerms: [String] = [], limit: Int = 50) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
-        for entry in lexicon where entry.allowCloud {
-            let term = entry.canonical.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty else { continue }
-            let dedupeKey = term.lowercased()
-            if seen.insert(dedupeKey).inserted {
+
+        func appendIfNew(_ raw: String) {
+            let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty, result.count < limit else { return }
+            if seen.insert(term.lowercased()).inserted {
                 result.append(term)
-                if result.count >= limit { break }
             }
+        }
+
+        for entry in lexicon where entry.allowCloud {
+            appendIfNew(entry.canonical)
+            if result.count >= limit { break }
+        }
+        for term in contextTerms {
+            appendIfNew(term)
+            if result.count >= limit { break }
         }
         return result
     }
@@ -340,7 +395,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     /// Bilingual ZH+EN code-switching prompt engineered for `gpt-transcribe` & Whisper-family models.
     /// Explicitly specifies Simplified Chinese when preferred (avoids Traditional Chinese drift)
     /// and preserves English technical terms, acronyms, names, and code identifiers verbatim.
-    public func bilingualSystemPrompt() -> String {
+    public func bilingualSystemPrompt(contextTerms: [String] = []) -> String {
         let scriptDirective = simplifiedChinesePreferred
             ? "请使用简体中文"
             : "保持口述中文习惯"
@@ -353,11 +408,94 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         }
         var base = "以下是中英混杂的日常与技术口述。\(scriptDirective)，完整保留原有英文单词、缩写、人名、项目名和代码标识符，不要把英文翻译成中文，也不要把中文翻译成英文。\(modeDirective)"
 
-        let terms = cloudApprovedKeywords(limit: 20)
+        let terms = cloudApprovedKeywords(mergingContextTerms: contextTerms, limit: 20)
         if !terms.isEmpty {
             base += " 常用词表参考：" + terms.joined(separator: "、") + "。"
         }
         return base
+    }
+}
+
+/// Real-time events emitted during a Gemini Live WebSocket voice session.
+public enum VoiceStreamEvent: Equatable, Sendable {
+    case connected
+    case interim(String)
+    case finalized(text: String, isCumulativeReplacement: Bool, detectedLanguages: [String])
+    case turnComplete
+    case goAway(String?)
+}
+
+/// Privacy-safe local extractor for code identifiers, proper nouns, and technical acronyms
+/// to inject into Gemini's zero-cost `custom_vocabulary` list without ever transmitting surrounding prose.
+public enum ContextTermExtractor {
+    private static let ignoredAcronyms: Set<String> = [
+        "THE", "AND", "FOR", "NOT", "BUT", "YOU", "ARE", "THIS", "THAT", "WITH", "FROM", "HAVE", "ALL", "ONE"
+    ]
+
+    public static func extractTerms(from text: String, limit: Int = 24) -> [String] {
+        guard !text.isEmpty, limit > 0 else { return [] }
+        let separators = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: ",;:!?()[]{}<>\"'`~@#%^&*+=|/\\，。！？；：（）【】《》“”‘’、"))
+        let rawTokens = text.components(separatedBy: separators)
+
+        var seen = Set<String>()
+        var terms: [String] = []
+
+        for raw in rawTokens {
+            let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
+            guard token.count >= 2, token.count <= 48 else { continue }
+            guard isHighSignalTerm(token) else { continue }
+
+            let key = token.lowercased()
+            if seen.insert(key).inserted {
+                terms.append(token)
+                if terms.count >= limit { break }
+            }
+        }
+        return terms
+    }
+
+    private static func isHighSignalTerm(_ token: String) -> Bool {
+        // Reject pure numbers or URLs/secrets-like long hex strings
+        if token.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" }) { return false }
+        if token.count > 28 && !token.contains("_") && !token.contains("-") && !token.contains(".") {
+            return false
+        }
+
+        // snake_case or kebab-case technical identifiers (e.g. retry_count, gemini-transcribe-live-1)
+        if token.contains("_") || (token.contains("-") && token.contains(where: \.isLetter)) {
+            return true
+        }
+
+        // Dotted filenames or API tokens (e.g. Info.plist, VoiceRecorder.swift)
+        if token.contains(".") && token.contains(where: \.isLetter) {
+            let parts = token.split(separator: ".")
+            if parts.count >= 2, let last = parts.last, last.count >= 2, last.count <= 8 {
+                return true
+            }
+        }
+
+        // camelCase or PascalCase (e.g. SmallDiff, QuickNote, iOS, macOS, voiceConfigManager)
+        let scalars = Array(token.unicodeScalars)
+        let hasUpper = scalars.contains(where: { CharacterSet.uppercaseLetters.contains($0) })
+        let hasLower = scalars.contains(where: { CharacterSet.lowercaseLetters.contains($0) })
+        if hasUpper && hasLower {
+            // Check for internal uppercase letter (camelCase / PascalCase / iOS / macOS)
+            let tailHasUpper = scalars.dropFirst().contains(where: { CharacterSet.uppercaseLetters.contains($0) })
+            if tailHasUpper {
+                return true
+            }
+        }
+
+        // Technical uppercase acronyms (e.g. PR, API, HUD, ZDR, PCM, AX)
+        if hasUpper && !hasLower && token.count >= 2 && token.count <= 8 {
+            let lettersOnly = token.allSatisfy { $0.isLetter || $0.isNumber }
+            if lettersOnly && !ignoredAcronyms.contains(token) {
+                return true
+            }
+        }
+
+        return false
     }
 }
 
@@ -387,11 +525,13 @@ public enum VoiceError: Error, Equatable, Sendable, LocalizedError {
     case emptyAudio
     case audioTooShort
     case silenceOnly
+    case sourceTextTooLarge(maxBytes: Int)
     case invalidConfiguration(String)
     case missingAPIKey(String)
     case unauthorized(String)
     case timeout
     case networkUnavailable(String)
+    case webSocketError(String)
     case httpError(statusCode: Int, message: String)
     case emptyTranscript
     case invalidResponse(String)
@@ -399,9 +539,9 @@ public enum VoiceError: Error, Equatable, Sendable, LocalizedError {
 
     public var isRetryable: Bool {
         switch self {
-        case .timeout, .networkUnavailable, .httpError, .emptyTranscript, .invalidResponse:
+        case .timeout, .networkUnavailable, .webSocketError, .httpError, .emptyTranscript, .invalidResponse:
             return true
-        case .emptyAudio, .audioTooShort, .silenceOnly, .invalidConfiguration, .missingAPIKey, .unauthorized, .cancelled:
+        case .emptyAudio, .audioTooShort, .silenceOnly, .sourceTextTooLarge, .invalidConfiguration, .missingAPIKey, .unauthorized, .cancelled:
             return false
         }
     }
@@ -414,16 +554,20 @@ public enum VoiceError: Error, Equatable, Sendable, LocalizedError {
             return "Recording was too short. Hold or speak for at least half a second."
         case .silenceOnly:
             return "No speech detected — skipped sending silence to the cloud."
+        case .sourceTextTooLarge(let maxBytes):
+            return "Selected text exceeds the \(maxBytes / 1024) KB voice editing limit. Select a shorter passage."
         case .invalidConfiguration(let detail):
             return detail
         case .missingAPIKey(let provider):
-            return "Add your \(provider) API key in Model → Voice Settings, or switch to Apple On-Device."
+            return "Add your \(provider) API key in Voice or Model Settings, or switch to Apple On-Device."
         case .unauthorized(let detail):
             return "Voice API authentication failed: \(detail)"
         case .timeout:
             return "Voice transcription timed out. Check your connection and try again."
         case .networkUnavailable(let detail):
             return detail
+        case .webSocketError(let detail):
+            return "Live voice stream interrupted: \(detail)"
         case .httpError(let statusCode, let message):
             if message.isEmpty {
                 return "Voice API returned HTTP \(statusCode)."

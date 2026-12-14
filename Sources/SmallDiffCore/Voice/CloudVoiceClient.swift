@@ -8,7 +8,9 @@ public protocol VoiceTranscriptionClient: Sendable {
         audioWAVData: Data,
         audioDurationSeconds: Double,
         config: VoiceServiceConfig,
-        apiKey: String?
+        apiKey: String?,
+        sourceText: String?,
+        contextTerms: [String]
     ) async throws -> VoiceTranscriptionResult
 
     func testVoiceConnection(
@@ -17,12 +19,32 @@ public protocol VoiceTranscriptionClient: Sendable {
     ) async throws -> ConnectionTestResult
 }
 
-/// Cloud bilingual (Chinese + English code-switching) speech-to-text client.
+public extension VoiceTranscriptionClient {
+    func transcribe(
+        audioWAVData: Data,
+        audioDurationSeconds: Double,
+        config: VoiceServiceConfig,
+        apiKey: String?
+    ) async throws -> VoiceTranscriptionResult {
+        try await transcribe(
+            audioWAVData: audioWAVData,
+            audioDurationSeconds: audioDurationSeconds,
+            config: config,
+            apiKey: apiKey,
+            sourceText: nil,
+            contextTerms: []
+        )
+    }
+}
+
+/// Cloud bilingual (Chinese + English code-switching) speech-to-text & single-pass voice editing client.
 /// Supports:
-/// 1. OpenAI `gpt-transcribe` (`POST /v1/audio/transcriptions` with `languages[]=["zh","en"]`, `keywords[]`, and Simplified Chinese prompt)
-/// 2. Google `gemini-transcribe-1` (`POST /v1beta/interactions` with `x-goog-api-key`, `custom_vocabulary`, and Smart/Verbatim mode)
+/// 1. Google `gemini-transcribe-1` (`POST /v1beta/interactions` with `store: false, background: false` ZDR, `custom_vocabulary`, Smart/Verbatim mode, and `source_text` single-pass voice editing; also acts as automatic unary fallback for `gemini-transcribe-live-1`)
+/// 2. OpenAI `gpt-transcribe` (`POST /v1/audio/transcriptions` with `languages[]=["zh","en"]`, `keywords[]`, and Simplified Chinese prompt)
 /// 3. Any OpenAI-compatible ASR endpoint (Groq Whisper, local whisper.cpp, self-hosted gateway)
 public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
+    public static let maxSourceTextBytes: Int = 65_536
+
     private let transport: HTTPTransport
 
     public init(transport: HTTPTransport = URLSessionHTTPTransport()) {
@@ -33,13 +55,18 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
         audioWAVData: Data,
         audioDurationSeconds: Double,
         config: VoiceServiceConfig,
-        apiKey: String?
+        apiKey: String?,
+        sourceText: String? = nil,
+        contextTerms: [String] = []
     ) async throws -> VoiceTranscriptionResult {
         guard audioWAVData.count > WAVEncoder.headerByteCount else {
             throw VoiceError.emptyAudio
         }
         guard config.engine.requiresNetwork else {
-            throw VoiceError.invalidConfiguration("Apple On-Device speech runs directly on iOS without CloudVoiceClient.")
+            throw VoiceError.invalidConfiguration("Apple On-Device speech runs directly on device without CloudVoiceClient.")
+        }
+        if let sourceText, sourceText.utf8.count > Self.maxSourceTextBytes {
+            throw VoiceError.sourceTextTooLarge(maxBytes: Self.maxSourceTextBytes)
         }
 
         let baseURL = try config.validatedURL()
@@ -59,19 +86,22 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
                 baseURL: baseURL,
                 config: config,
                 apiKey: cleanedKey,
+                contextTerms: contextTerms,
                 startedAt: startedAt
             )
-        case .geminiTranscribe:
+        case .geminiTranscribe, .geminiLive:
             return try await transcribeViaGemini(
                 audioWAVData: audioWAVData,
                 audioDurationSeconds: audioDurationSeconds,
                 baseURL: baseURL,
                 config: config,
                 apiKey: cleanedKey,
+                sourceText: sourceText,
+                contextTerms: contextTerms,
                 startedAt: startedAt
             )
         case .appleOnDevice:
-            throw VoiceError.invalidConfiguration("Apple On-Device speech runs locally on iOS.")
+            throw VoiceError.invalidConfiguration("Apple On-Device speech runs locally on device.")
         }
     }
 
@@ -118,7 +148,7 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
                 latencyMilliseconds: latency
             )
 
-        case .geminiTranscribe:
+        case .geminiLive, .geminiTranscribe:
             let modelID = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
             let checkURL = geminiModelCheckURL(baseURL: baseURL, modelName: modelID)
             var request = URLRequest(url: checkURL)
@@ -129,11 +159,12 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
             let (data, response) = try await sendMapped(request, timeout: timeout)
             try validateHTTPStatus(response: response, data: data)
             let latency = Int(Date().timeIntervalSince(startedAt) * 1000)
+            let label = config.engine == .geminiLive ? "Gemini Live API verified" : "Gemini Transcribe API verified"
             return ConnectionTestResult(
                 endpointDescription: config.displayDestination,
                 modelName: modelID,
                 locality: locality,
-                detail: "Gemini Transcribe API verified (\(modelID)).",
+                detail: "\(label) (\(modelID)).",
                 latencyMilliseconds: latency
             )
 
@@ -156,6 +187,7 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
         baseURL: URL,
         config: VoiceServiceConfig,
         apiKey: String?,
+        contextTerms: [String],
         startedAt: Date
     ) async throws -> VoiceTranscriptionResult {
         let endpoint = openAIEndpoint(baseURL: baseURL, resource: "audio/transcriptions")
@@ -174,7 +206,7 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
         appendFormField(name: "model", value: model, boundary: boundary, to: &body)
         // IMPORTANT: `gpt-transcribe` only supports `response_format = "json"`.
         appendFormField(name: "response_format", value: "json", boundary: boundary, to: &body)
-        appendFormField(name: "prompt", value: config.bilingualSystemPrompt(), boundary: boundary, to: &body)
+        appendFormField(name: "prompt", value: config.bilingualSystemPrompt(contextTerms: contextTerms), boundary: boundary, to: &body)
 
         // Native `gpt-transcribe` multi-language & custom keyword hints for ZH+EN code-switching.
         let supportsGPTTranscribeParams = config.engine == .openAITranscribe
@@ -183,7 +215,7 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
             appendFormField(name: "languages[]", value: "zh", boundary: boundary, to: &body)
             appendFormField(name: "languages[]", value: "en", boundary: boundary, to: &body)
 
-            for keyword in config.cloudApprovedKeywords(limit: 50) {
+            for keyword in config.cloudApprovedKeywords(mergingContextTerms: contextTerms, limit: 50) {
                 appendFormField(name: "keywords[]", value: keyword, boundary: boundary, to: &body)
             }
         }
@@ -247,6 +279,8 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
         baseURL: URL,
         config: VoiceServiceConfig,
         apiKey: String?,
+        sourceText: String?,
+        contextTerms: [String],
         startedAt: Date
     ) async throws -> VoiceTranscriptionResult {
         let endpoint = geminiInteractionsURL(baseURL: baseURL)
@@ -257,20 +291,38 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
             request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         }
 
+        // If invoked as a unary fallback from `.geminiLive`, route to the batch `gemini-transcribe-1` model.
+        let rawModel = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModel: String
+        if config.engine == .geminiLive && rawModel.contains("live") {
+            effectiveModel = "gemini-transcribe-1"
+        } else {
+            effectiveModel = rawModel
+        }
+
+        var modeObject: [String: Any] = [
+            "type": config.transcriptionMode == .smart ? "smart" : "verbatim"
+        ]
+        let trimmedSource = sourceText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isVoiceEdit = config.transcriptionMode == .smart && (trimmedSource?.isEmpty == false)
+        if isVoiceEdit, let sourceText {
+            modeObject["source_text"] = sourceText
+        }
+
         var transcriptionConfig: [String: Any] = [
-            "mode": [
-                "type": config.transcriptionMode == .smart ? "smart" : "verbatim"
-            ]
+            "mode": modeObject
         ]
 
         // Omit `language_codes` for Gemini Transcribe 1's automatic 93-language ZH+EN code-switching.
-        let customTerms = config.cloudApprovedKeywords(limit: 1_000)
+        let customTerms = config.cloudApprovedKeywords(mergingContextTerms: contextTerms, limit: 1_000)
         if !customTerms.isEmpty {
             transcriptionConfig["custom_vocabulary"] = customTerms
         }
 
         let payload: [String: Any] = [
-            "model": config.modelName.trimmingCharacters(in: .whitespacesAndNewlines),
+            "model": effectiveModel,
+            "store": false,
+            "background": false,
             "input": [
                 [
                     "type": "audio",
@@ -288,9 +340,11 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
         let (data, response) = try await sendMapped(request, timeout: config.timeoutSeconds)
         try validateHTTPStatus(response: response, data: data)
 
-        let extracted = try parseGeminiInteractionsResponse(data)
-        let cleaned = sanitizeTranscript(extracted.text, audioDurationSeconds: audioDurationSeconds)
-        guard !cleaned.isEmpty else {
+        let extracted = try parseGeminiInteractionsResponse(data, allowEmpty: isVoiceEdit)
+        let cleaned = isVoiceEdit
+            ? extracted.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            : sanitizeTranscript(extracted.text, audioDurationSeconds: audioDurationSeconds)
+        if !isVoiceEdit && cleaned.isEmpty {
             throw VoiceError.emptyTranscript
         }
 
@@ -299,12 +353,12 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
             text: cleaned,
             detectedLanguages: extracted.languages,
             latencyMilliseconds: latency,
-            providerLabel: config.engine.displayName,
+            providerLabel: config.engine == .geminiLive ? "Google Gemini Transcribe 1 (Fallback)" : config.engine.displayName,
             audioDurationSeconds: audioDurationSeconds
         )
     }
 
-    private func parseGeminiInteractionsResponse(_ data: Data) throws -> (text: String, languages: [String]) {
+    private func parseGeminiInteractionsResponse(_ data: Data, allowEmpty: Bool = false) throws -> (text: String, languages: [String]) {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw VoiceError.invalidResponse("Gemini response was not valid JSON.")
         }
@@ -350,6 +404,10 @@ public final class CloudVoiceClient: VoiceTranscriptionClient, Sendable {
             if !joined.isEmpty {
                 return (joined, languages)
             }
+        }
+
+        if allowEmpty && (root["outputs"] != nil || root["output_text"] != nil || root["text"] != nil) {
+            return ("", languages)
         }
 
         throw VoiceError.invalidResponse("Gemini transcription response did not include transcript text.")

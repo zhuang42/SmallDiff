@@ -333,6 +333,72 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertFalse(snap1.matchesElementAndSelection(mutated))
     }
 
+    func testSinglePassVoiceEditPromotesToWordDiffAndSupportsCmdZUndo() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 220),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
+        textView.allowsUndo = true
+        window.contentView = textView
+        window.makeFirstResponder(textView)
+
+        let originalFull = "Hi team, the meeting is at 2 PM tomorrow. Thanks!"
+        let selected = "the meeting is at 2 PM tomorrow."
+        let range = (originalFull as NSString).range(of: selected)
+        textView.string = originalFull
+        textView.undoManager?.removeAllActions()
+        textView.setSelectedRange(range)
+
+        let configManager = ServiceConfigManager(
+            storage: InMemoryConfigStorage(),
+            secretStore: InMemorySecretStore(),
+            defaultConfig: .googleGeminiDefault,
+            client: StaticMockClient(revised: selected)
+        )
+        let session = RefineSessionController(
+            client: StaticMockClient(revised: selected),
+            configManager: configManager
+        )
+
+        let anchor = SelectionAnchor(
+            sourceID: "TextEdit:voice-edit",
+            selectedText: selected,
+            rangeLocation: range.location,
+            rangeLength: range.length,
+            contextDigest: SelectionAnchor.localDigest(originalFull)
+        )
+
+        // Promote single-pass Gemini Voice Edit output straight into SmallDiff's Word Diff preview!
+        let voiceEdited = "the meeting is at 3:30 PM tomorrow."
+        let outcome: RefineOutcome = .refined(
+            original: selected,
+            revised: voiceEdited,
+            segments: WordDiffEngine.diff(original: selected, revised: voiceEdited)
+        )
+        XCTAssertTrue(session.presentPrecomputed(anchor: anchor, outcome: outcome, style: .minimal, isSecureField: false))
+        XCTAssertTrue(session.state.canReplace)
+
+        let prep = session.prepareReplacement(currentAnchor: anchor)
+        guard case .success(let replacement) = prep else {
+            return XCTFail("Expected replacement, got \(prep)")
+        }
+        try MacTextReplacer.replaceInTextView(
+            textView,
+            expectedRange: range,
+            expectedSelectedText: selected,
+            with: replacement
+        )
+        session.didCompleteReplacement()
+
+        XCTAssertEqual(textView.string, "Hi team, the meeting is at 3:30 PM tomorrow. Thanks!")
+        XCTAssertTrue(textView.undoManager?.canUndo == true)
+        textView.undoManager?.undo()
+        XCTAssertEqual(textView.string, originalFull)
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

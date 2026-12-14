@@ -15,8 +15,8 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
     }
 
     func testCaptureMacCUJSnapshotsAndAssertGeometryConsistency() throws {
-        // 1 & 2. Floating Refine Pill (Dark & Light)
-        let pill = RefinePillView(onRefine: {})
+        // 1 & 2. Floating Refine + Voice Edit Split Pill (Dark & Light)
+        let pill = RefinePillView(onRefine: {}, onVoiceEdit: {})
             .padding(16)
         _ = try renderMacSnapshot(
             pill,
@@ -380,6 +380,74 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             appearanceName: .aqua,
             canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
             fileName: "18_mac_proactive_chip_light.png"
+        )
+
+        // 19. SayKey Live Voice Dictation HUD (Dark)
+        let voiceLiveHUD = VoiceHUDView(
+            state: .listening(
+                sourceText: nil,
+                interimText: "然后合并到 main 分支...",
+                finalizedText: "帮我把 SmallDiff 和 QuickNote 的 PR 跑一下测试",
+                audioLevel: 0.72,
+                elapsedSeconds: 4.2
+            ),
+            engineBadge: VoiceEngineKind.geminiLive.shortBadge,
+            modeLabel: "Smart",
+            onFinish: {},
+            onCancel: {},
+            onApproveConsent: {},
+            onRetry: {},
+            onOpenVoiceSettings: {}
+        )
+        .padding(8)
+        let voiceLiveSize = try renderMacSnapshot(
+            voiceLiveHUD,
+            appearanceName: .darkAqua,
+            canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
+            fileName: "19_mac_voice_hud_live_dark.png"
+        )
+        XCTAssertEqual(
+            voiceLiveSize.width,
+            loadingSize.width,
+            accuracy: 1.0,
+            "Voice HUD must match Preview Popover width so Voice Edit -> Word Diff has zero width jump"
+        )
+
+        // 20. SayKey Single-Pass Voice Edit HUD (Light)
+        let voiceEditHUD = VoiceHUDView(
+            state: .listening(
+                sourceText: "The meeting is at 2 PM tomorrow.",
+                interimText: "把时间改成明天下午三点半，顺便语气客气一点",
+                finalizedText: "",
+                audioLevel: 0.64,
+                elapsedSeconds: 3.0
+            ),
+            engineBadge: VoiceEngineKind.geminiLive.shortBadge,
+            modeLabel: "Smart",
+            onFinish: {},
+            onCancel: {},
+            onApproveConsent: {},
+            onRetry: {},
+            onOpenVoiceSettings: {}
+        )
+        .padding(8)
+        let voiceEditSize = try renderMacSnapshot(
+            voiceEditHUD,
+            appearanceName: .aqua,
+            canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
+            fileName: "20_mac_voice_hud_edit_light.png"
+        )
+        XCTAssertEqual(voiceEditSize.width, loadingSize.width, accuracy: 1.0)
+
+        // 21. Control Center — SayKey Voice & Personal Lexicon Settings (Dark)
+        coordinator.voiceConfigManager.installStarterLexiconIfEmpty()
+        coordinator.selectedMainTab = .voice
+        _ = try renderMacSnapshot(
+            SmallDiffMainView(coordinator: coordinator),
+            size: CGSize(width: 580, height: 580),
+            appearanceName: .darkAqua,
+            canvasBackground: .windowBackgroundColor,
+            fileName: "21_mac_control_center_voice_dark.png"
         )
     }
 

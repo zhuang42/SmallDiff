@@ -23,6 +23,8 @@ final class SmallDiffMacCoordinator {
     static let shared = SmallDiffMacCoordinator()
 
     let configManager: ServiceConfigManager
+    let voiceConfigManager: VoiceConfigManager
+    let voiceRecorder: MacVoiceRecorder
     let sessionController: RefineSessionController
     let proactiveController: ProactiveSuggestionController
     let selectionMonitor: AXSelectionMonitor
@@ -46,6 +48,7 @@ final class SmallDiffMacCoordinator {
     }
 
     var activeConfig: ServiceConfig
+    var activeVoiceConfig: VoiceServiceConfig
     var launchAtLogin: Bool = LoginItemManager.isEnabled
     var selectedMainTab: SmallDiffMainTab = .overview
 
@@ -58,7 +61,7 @@ final class SmallDiffMacCoordinator {
     private var hotkeyManager: GlobalHotkeyManager?
 
     var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
     }
 
     var menuStatusHeadline: String {
@@ -94,13 +97,22 @@ final class SmallDiffMacCoordinator {
             defaultConfig: preferredDefault,
             client: client
         )
+        let voiceManager = VoiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: .macOSDefault
+        )
+        let voiceRecorder = MacVoiceRecorder(voiceConfigManager: voiceManager)
         let session = RefineSessionController(client: client, configManager: configManager)
         let proactive = ProactiveSuggestionController(client: client, configManager: configManager)
         let monitor = AXSelectionMonitor()
+        var openVoiceSettingsClosure: () -> Void = {}
         let panels = FloatingPanelController(
             session: session,
             proactiveController: proactive,
             monitor: monitor,
+            voiceConfigManager: voiceManager,
+            voiceRecorder: voiceRecorder,
             activeModelLabelProvider: {
                 let cfg = configManager.activeConfig
                 return cfg.provider == .appleOnDevice ? "On-Device" : cfg.modelName
@@ -108,16 +120,28 @@ final class SmallDiffMacCoordinator {
             isProactiveEnabledProvider: {
                 let cfg = configManager.activeConfig
                 return cfg.proactiveEnabled && cfg.supportsOnDeviceProactive
+            },
+            onOpenVoiceSettings: {
+                openVoiceSettingsClosure()
             }
         )
 
         self.refineClient = client
         self.configManager = configManager
+        self.voiceConfigManager = voiceManager
+        self.voiceRecorder = voiceRecorder
         self.sessionController = session
         self.proactiveController = proactive
         self.selectionMonitor = monitor
         self.panelController = panels
         self.activeConfig = configManager.activeConfig
+        self.activeVoiceConfig = voiceManager.activeConfig
+
+        openVoiceSettingsClosure = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.showMainWindow(tab: .voice)
+            }
+        }
 
         configManager.onConfigChanged = { [weak self] updated in
             Task { @MainActor [weak self] in
@@ -127,6 +151,12 @@ final class SmallDiffMacCoordinator {
                 if updated.provider == .appleOnDevice {
                     MacHybridRefineClient.prewarmIfAvailable(style: updated.defaultStyle)
                 }
+            }
+        }
+        voiceManager.onConfigChanged = { [weak self] updated in
+            Task { @MainActor [weak self] in
+                self?.activeVoiceConfig = updated
+                self?.onStatusChanged?()
             }
         }
 
@@ -142,9 +172,14 @@ final class SmallDiffMacCoordinator {
         }
 
         if hotkeyManager == nil {
-            let manager = GlobalHotkeyManager { [weak self] in
-                self?.triggerManualRefine()
-            }
+            let manager = GlobalHotkeyManager(
+                onTrigger: { [weak self] in
+                    self?.triggerManualRefine()
+                },
+                onVoiceTrigger: { [weak self] in
+                    self?.triggerManualVoice()
+                }
+            )
             manager.register()
             hotkeyManager = manager
         }
@@ -175,6 +210,7 @@ final class SmallDiffMacCoordinator {
         }
         hotkeyManager?.unregister()
         hotkeyManager = nil
+        voiceRecorder.cancel()
         panelController.stop()
     }
 
@@ -182,6 +218,12 @@ final class SmallDiffMacCoordinator {
         configManager.reloadFromStorage()
         activeConfig = configManager.activeConfig
         panelController.notifyProactivePreferenceChanged()
+        onStatusChanged?()
+    }
+
+    func handleVoiceConfigUpdated() {
+        voiceConfigManager.reloadFromStorage()
+        activeVoiceConfig = voiceConfigManager.activeConfig
         onStatusChanged?()
     }
 
@@ -213,10 +255,18 @@ final class SmallDiffMacCoordinator {
         panelController.triggerRefineFromHotkey()
     }
 
+    func triggerManualVoice() {
+        guard isAccessibilityTrusted else {
+            showMainWindow(tab: .overview)
+            return
+        }
+        panelController.triggerVoiceFromHotkey()
+    }
+
     func refineTextDirectly(_ text: String, style: RefineStyle? = nil) async throws -> RefineOutcome {
         configManager.reloadFromStorage()
         let cfg = configManager.activeConfig
-        let key = configManager.readAPIKey()
+        let key = configManager.effectiveAPIKey(for: cfg)
         return try await refineClient.refine(
             selectedText: text,
             style: style ?? cfg.defaultStyle,
