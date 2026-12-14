@@ -124,8 +124,9 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 
 ### Named Rules
 - **The System-Native Rule.** Interactive controls always use Apple's semantic `.tint` (`Color.accentColor`); green, red, and orange are reserved strictly for diff markup and system status, never competing as primary button colors.
-- **The Non-Color Cue Rule.** Deletions always pair red with strikethrough; insertions pair green with rounded highlight pills; full-sentence rewrites use full-border tinted containers with leading SF Symbols (`minus.circle.fill` / `checkmark.circle.fill`) — never one-sided vertical accent bars; warnings pair orange with SF Symbols and explicit text.
+- **The Non-Color Cue Rule.** Deletions always pair red with strikethrough; insertions pair green with rounded highlight fills; warnings pair orange with SF Symbols and explicit text.
 - **The Zero-Jump Popover Rule.** Every popover state shares the exact same `392pt` width, `24pt` header, `minHeight: 78pt` inset well, `28pt` footer, and session-pinned anchor coordinates.
+- **The Single-Style Preview Rule.** Both `Minimal` and `Native` share the exact same clean inset text view: default preview shows only the refined draft (since the original text stays highlighted right in the source editor), and clicking `Diff` (`D`) toggles inline word-level edits without duplicating the original in a second stacked card.
 
 ## Typography
 
@@ -142,7 +143,7 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 - **Floating Refine Pill (Passive):** `30pt` tall translucent capsule (`SmallDiffMark` + `Refine`), `6pt` near selection.
 - **Floating Preview Popover:** Fixed `392pt` width (`14pt` padding), `24pt` top header (`Minimal | Native` + `×`), unified inset content well (`minHeight: 78pt`, scroll cap `216pt`), `28pt` single-row action footer (`Clean/Diff [D]` or `Try Native [N]` left; `Cancel` + System Blue `Replace ↩` / `Done ↩` right).
 - **macOS Control Center:** Clean `580×520pt` window, unified header (`Status` · `Try It` · `Model`), uniform `16pt` page padding across all 3 tabs, `11pt` grouped cards, zero bottom clipping.
-- **iOS Companion & Keyboard:** Native `List(.insetGrouped)`, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with persistent `Minimal | Native` switch, uniform `134pt` inset preview well (`secondarySystemGroupedBackground` + hairline border), and fixed `32pt` footer bar across all states.
+- **iOS Companion & Keyboard:** Native `List(.insetGrouped)`, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with persistent `Minimal | Native` switch, uniform `144pt` inset preview well (`secondarySystemGroupedBackground` + hairline border), and fixed `32pt` footer bar across all states.
 
 ## Elevation & Depth
 
@@ -159,9 +160,9 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 
 ## Components
 
-### Signature Component: Dual-Mode Editorial Preview (`Minimal` ↔ `Native`)
-- **Minimal mode:** Highlights surgical 1–2 word spelling/grammar fixes with red strikethrough + green highlight + logical edit count; shows calm `Looks good` inside the same `78pt` inset well with a one-click **`Try Native [N]`** button in the footer.
-- **Native mode:** Rewrites Chinglish / literal translations into idiomatic local English. In `Clean` view (default), shows the fluent full sentence cleanly; in `Diff` view (`D`), automatically switches to stacked full-border `ORIGINAL` / `NATIVE ENGLISH` cards (with leading icons + semantic tint) when >55% of words change so full-sentence rewrites stay crisp and scannable.
+### Signature Component: Unified Editorial Preview (`Minimal` ↔ `Native`)
+- **One visual style for both modes:** By default (`Clean`), both `Minimal` and `Native` render only the calm revised text inside the single `78pt+` inset well so the user compares directly against their still-visible original selection in the host app. Pressing `D` (`Diff`) toggles inline red-strikethrough / green-highlight word diff in the exact same well.
+- **Minimal ↔ Native bridge:** When `Minimal` finds no grammar issues, `Looks good` renders inside the same `78pt` inset well with a one-click **`Try Native [N]`** button in the footer.
 
 ### Proactive Suggestion Card (macOS) & Suggestion Chip (iOS)
 - Triggered only after typing pauses (~1.4s) on a finished sentence in an editable, non-password field.

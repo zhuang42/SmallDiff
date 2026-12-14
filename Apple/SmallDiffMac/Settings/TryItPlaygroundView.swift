@@ -26,7 +26,7 @@ struct TryItPlaygroundView: View {
     @State private var previousTextBeforeReplace: String?
     @State private var refinedSourceText: String?
     @State private var isLoading: Bool = false
-    @State private var showDiff: Bool = true
+    @State private var showDiff: Bool
     @State private var outcome: RefineOutcome?
     @State private var errorMessage: String?
     @State private var pendingExternalConsent: (destination: String, originKey: String)?
@@ -39,12 +39,14 @@ struct TryItPlaygroundView: View {
         initialDraft: String = "Please help me review this PR when you are convenient.",
         initialStyle: RefineStyle = .native,
         initialOutcome: RefineOutcome? = nil,
+        initialShowDiff: Bool = false,
         initialLatencyMs: Int? = nil
     ) {
         self.coordinator = coordinator
         _draftText = State(initialValue: initialDraft)
         _selectedStyle = State(initialValue: initialStyle)
         _outcome = State(initialValue: initialOutcome)
+        _showDiff = State(initialValue: initialShowDiff)
         _refinedSourceText = State(initialValue: initialOutcome != nil ? initialDraft : nil)
         _latencyMs = State(initialValue: initialLatencyMs)
     }
@@ -61,7 +63,7 @@ struct TryItPlaygroundView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Live Workbench")
                             .font(.headline)
-                        Text("Compare Minimal grammar fixes vs Native English rewrites before using SmallDiff in other apps.")
+                        Text("Compare Minimal fixes vs Native rewrites before using SmallDiff in other apps.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -133,7 +135,7 @@ struct TryItPlaygroundView: View {
                     if isLoading {
                         ProgressView()
                             .controlSize(.small)
-                        Text(selectedStyle == .native ? "Rewriting…" : "Refining…")
+                        Text("Refining…")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -245,7 +247,7 @@ struct TryItPlaygroundView: View {
                             .font(.headline)
                         Text(selectedStyle == .minimal
                              ? "Grammar and spelling look clean."
-                             : "Already sounds natural and idiomatic.")
+                             : "Already sounds natural.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

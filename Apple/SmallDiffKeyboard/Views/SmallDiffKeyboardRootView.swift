@@ -198,7 +198,7 @@ struct SmallDiffKeyboardRootView: View {
                 HStack(spacing: 12) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.activeStyle == .native ? "Rewriting in Native English…" : "Refining selection…")
+                        Text("Refining selection…")
                             .font(.subheadline.weight(.semibold))
                         Text("Only your selected text is sent.")
                             .font(.caption)
@@ -241,7 +241,7 @@ struct SmallDiffKeyboardRootView: View {
                                 .font(.headline)
                             Text(model.activeStyle == .minimal
                                  ? "Grammar and spelling look clean."
-                                 : "Already sounds natural and idiomatic.")
+                                 : "Already sounds natural.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

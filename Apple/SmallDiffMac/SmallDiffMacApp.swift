@@ -57,7 +57,7 @@ final class SmallDiffMacCoordinator {
     private var hotkeyManager: GlobalHotkeyManager?
 
     var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.2"
     }
 
     var menuStatusHeadline: String {

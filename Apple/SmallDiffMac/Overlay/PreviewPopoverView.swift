@@ -190,11 +190,9 @@ struct PreviewPopoverView: View {
                         .controlSize(.small)
                         .frame(width: 20, height: 20)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(activeStyle == .native ? "Rewriting in Native English…" : "Refining selection…")
+                        Text(capturedCurrentSentence ? "Refining current sentence…" : "Refining selection…")
                             .font(.system(size: 13.5, weight: .semibold))
-                        Text(capturedCurrentSentence
-                             ? "Analyzing current sentence around cursor."
-                             : "Only your selected text is sent.")
+                        Text("Only your selected text is sent.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
@@ -242,7 +240,7 @@ struct PreviewPopoverView: View {
                                 .font(.system(size: 13.5, weight: .semibold))
                             Text(activeStyle == .minimal
                                  ? "Grammar and spelling look clean."
-                                 : "Already sounds natural and idiomatic.")
+                                 : "Already sounds natural.")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -360,9 +358,15 @@ struct PreviewPopoverView: View {
                         .buttonStyle(PopoverSecondaryButtonStyle())
                         .fixedSize()
                     } else {
-                        Text(capturedCurrentSentence ? "Sentence · No edits" : "No edits needed")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            if capturedCurrentSentence {
+                                Image(systemName: "text.cursor")
+                                    .font(.system(size: 10))
+                            }
+                            Text("No edits needed")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 4)
@@ -392,16 +396,27 @@ struct PreviewPopoverView: View {
 
                     if !isStale {
                         if outcome.isFullSentenceRewrite {
-                            Text(capturedCurrentSentence ? "Sentence · Rewrite" : "Rewrite")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                if capturedCurrentSentence {
+                                    Image(systemName: "text.cursor")
+                                        .font(.system(size: 10))
+                                }
+                                Text("Rewrite")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                         } else if editCount > 0 {
-                            let editsLabel = "\(editCount) \(editCount == 1 ? "edit" : "edits")"
-                            Text(capturedCurrentSentence ? "Sentence · \(editsLabel)" : editsLabel)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                if capturedCurrentSentence {
+                                    Image(systemName: "text.cursor")
+                                        .font(.system(size: 10))
+                                }
+                                Text("\(editCount) \(editCount == 1 ? "edit" : "edits")")
+                                    .font(.system(size: 11))
+                            }
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                         }
                     }
 

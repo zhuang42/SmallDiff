@@ -184,7 +184,6 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         )
         nativeModel.tapRefine()
         try await waitUntil { !nativeModel.sessionState.isLoading }
-        nativeModel.toggleDiff()
 
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(

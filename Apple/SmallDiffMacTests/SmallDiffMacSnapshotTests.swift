@@ -88,9 +88,9 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             fileName: "05_mac_popover_minimal_diff_light.png"
         )
 
-        // 6 & 7. Preview Popover — Native Chinglish Smart Stacked Rewrite + Sentence Badge
-        let nativeOrig = "Please help me review this PR when you are convenient. This bug has a very big influence on our release time."
-        let nativeRev = "Could you take a look at this PR when you get a chance? This bug has a major impact on our release timeline."
+        // 6 & 7. Preview Popover — Native Rewrite in unified single-well style (Clean Default Dark & Inline Diff Light)
+        let nativeOrig = "Please help me review this PR when you are convenient."
+        let nativeRev = "Could you take a look at this PR when you get a chance?"
         let nativeOutcome: RefineOutcome = .refined(
             original: nativeOrig,
             revised: nativeRev,
@@ -98,7 +98,21 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         )
         XCTAssertTrue(nativeOutcome.isFullSentenceRewrite)
         let nativeAnchor = SelectionAnchor(sourceID: "Chrome:textarea", selectedText: nativeOrig)
-        let nativePopover = PreviewPopoverView(
+        let nativeCleanPopover = PreviewPopoverView(
+            state: .preview(anchor: nativeAnchor, outcome: nativeOutcome, showDiff: false, isSelectionStale: false),
+            activeStyle: .native,
+            modelLabel: "gemma4:e4b",
+            capturedCurrentSentence: true,
+            onSwitchStyle: { _ in },
+            onToggleDiff: {},
+            onReplace: {},
+            onCancel: {},
+            onRetry: {},
+            onApproveConsent: {}
+        )
+        .padding(8)
+
+        let nativeDiffPopover = PreviewPopoverView(
             state: .preview(anchor: nativeAnchor, outcome: nativeOutcome, showDiff: true, isSelectionStale: false),
             activeStyle: .native,
             modelLabel: "gemma4:e4b",
@@ -113,13 +127,13 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         .padding(8)
 
         let nativeSize = try renderMacSnapshot(
-            nativePopover,
+            nativeCleanPopover,
             appearanceName: .darkAqua,
             canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
             fileName: "06_mac_popover_native_rewrite_dark.png"
         )
         _ = try renderMacSnapshot(
-            nativePopover,
+            nativeDiffPopover,
             appearanceName: .aqua,
             canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
             fileName: "07_mac_popover_native_rewrite_light.png"
@@ -275,6 +289,12 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             minimalDiffSize.height,
             accuracy: 4.0,
             "Loading and short 2-line Minimal Diff popovers must maintain consistent height (got \(loadingSize.height) vs \(minimalDiffSize.height))"
+        )
+        XCTAssertEqual(
+            loadingSize.height,
+            nativeSize.height,
+            accuracy: 4.0,
+            "Loading and Native Clean popovers must maintain identical height (got \(loadingSize.height) vs \(nativeSize.height))"
         )
         XCTAssertEqual(
             loadingSize.height,
