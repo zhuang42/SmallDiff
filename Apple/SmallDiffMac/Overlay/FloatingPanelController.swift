@@ -284,12 +284,16 @@ enum FloatingPanelGeometry {
 @MainActor
 final class FloatingPanelController {
     private let session: RefineSessionController
+    private let proactiveController: ProactiveSuggestionController?
     private let monitor: AXSelectionMonitor
     private let replacer: MacTextReplacer
     private let activeModelLabelProvider: () -> String
+    private let isProactiveEnabledProvider: () -> Bool
 
     private var pillPanel: NonActivatingPanel?
     private var pillHostingView: FirstMouseHostingView<RefinePillView>?
+    private var proactiveChipPanel: NonActivatingPanel?
+    private var proactiveChipHostingView: FirstMouseHostingView<ProactiveChipView>?
     private var previewPanel: NonActivatingPanel?
     private var previewHostingView: FirstMouseHostingView<PreviewPopoverView>?
     private var toastPanel: NonActivatingPanel?
@@ -302,16 +306,27 @@ final class FloatingPanelController {
     private var activePopoverAnchorSession: PopoverAnchorSession?
     private var lastPillAnchorRect: CGRect?
 
+    // Proactive pause tracking (timing metadata only — zero keylogging)
+    private var keystrokeGeneration: UInt64 = 0
+    private var lastDeletionTimestamp: Date?
+    private var sentenceEndTimer: DispatchWorkItem?
+    private var idlePauseTimer: DispatchWorkItem?
+    private var activeProactiveCandidate: MacProactiveCandidate?
+
     init(
         session: RefineSessionController,
+        proactiveController: ProactiveSuggestionController? = nil,
         monitor: AXSelectionMonitor,
         replacer: MacTextReplacer = MacTextReplacer(),
-        activeModelLabelProvider: @escaping () -> String = { "" }
+        activeModelLabelProvider: @escaping () -> String = { "" },
+        isProactiveEnabledProvider: @escaping () -> Bool = { false }
     ) {
         self.session = session
+        self.proactiveController = proactiveController
         self.monitor = monitor
         self.replacer = replacer
         self.activeModelLabelProvider = activeModelLabelProvider
+        self.isProactiveEnabledProvider = isProactiveEnabledProvider
 
         self.session.onStateChange = { [weak self] newState in
             self?.handleSessionStateChange(newState)
@@ -323,8 +338,16 @@ final class FloatingPanelController {
                 near: self.capturedSnapshot?.selectionBoundsAppKit
             )
         }
+        self.proactiveController?.onStateChange = { [weak self] newState in
+            self?.handleProactiveStateChange(newState)
+        }
         self.monitor.onSnapshotChanged = { [weak self] snapshot in
             self?.handleSelectionSnapshot(snapshot)
+        }
+        self.monitor.onKeystrokeActivity = { [weak self] isKeyDown, isDeletion in
+            Task { @MainActor [weak self] in
+                self?.handleKeystrokeActivity(isKeyDown: isKeyDown, isDeletion: isDeletion)
+            }
         }
     }
 
@@ -351,11 +374,18 @@ final class FloatingPanelController {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             appSwitchObserver = nil
         }
+        cancelProactiveTimers()
+        proactiveController?.notifyContextChanged()
+        hideProactiveChip()
         monitor.stop()
         dismissAll()
     }
 
     func dismissAll() {
+        cancelProactiveTimers()
+        proactiveController?.notifyContextChanged()
+        hideProactiveChip()
+        activeProactiveCandidate = nil
         session.dismiss()
         hidePill()
         hidePreview()
@@ -364,11 +394,30 @@ final class FloatingPanelController {
         latestSnapshot = nil
     }
 
+    func notifyProactivePreferenceChanged() {
+        if !isProactiveEnabledProvider() {
+            cancelProactiveTimers()
+            proactiveController?.notifyContextChanged()
+            hideProactiveChip()
+            activeProactiveCandidate = nil
+        }
+    }
+
     /// Invoked by global shortcut (`Option + Shift + R`) or menu bar "Refine Selection Now".
-    /// Strictly respects live probe results — never falls back to a stale snapshot if the user is now
-    /// in a password field, non-editable view, SmallDiff's own window, or empty selection.
+    /// If a Proactive suggestion is already pre-computed for the live sentence, promotes it in 0ms;
+    /// otherwise strictly respects live probe results without falling back to stale snapshots.
     func triggerRefineFromHotkey() {
         guard !session.state.isLoading else { return }
+
+        if activateProactiveSuggestion() {
+            return
+        }
+
+        cancelProactiveTimers()
+        proactiveController?.notifyContextChanged()
+        hideProactiveChip()
+        activeProactiveCandidate = nil
+
         let probe = monitor.probeCurrentSelectionOrSentenceSync()
         switch probe {
         case .found(let snapshot):
@@ -384,9 +433,14 @@ final class FloatingPanelController {
         }
     }
 
-    // MARK: - Selection & App Switch Handling
+    // MARK: - Selection, Keystroke & App Switch Handling
 
     private func handleFrontmostAppChanged(to pid: pid_t) {
+        cancelProactiveTimers()
+        proactiveController?.notifyContextChanged()
+        hideProactiveChip()
+        activeProactiveCandidate = nil
+
         if let capturedPID = capturedSnapshot?.pid, pid != capturedPID {
             // Stop intercepting keys immediately when switching to another app so we never hijack typing elsewhere.
             keyInterceptor?.stop()
@@ -401,6 +455,14 @@ final class FloatingPanelController {
     private func handleSelectionSnapshot(_ snapshot: MacSelectionSnapshot?) {
         latestSnapshot = snapshot
 
+        if snapshot != nil {
+            // Passive selection takes precedence — hide any proactive chip so UIs never overlap.
+            cancelProactiveTimers()
+            proactiveController?.notifyContextChanged()
+            hideProactiveChip()
+            activeProactiveCandidate = nil
+        }
+
         if session.state.isVisible {
             session.notifySelectionChanged(currentAnchor: snapshot?.toAnchor())
             return
@@ -412,6 +474,200 @@ final class FloatingPanelController {
         }
 
         showPill(near: snapshot.selectionBoundsAppKit)
+    }
+
+    private func handleKeystrokeActivity(isKeyDown: Bool, isDeletion: Bool) {
+        keystrokeGeneration &+= 1
+        if isDeletion {
+            lastDeletionTimestamp = Date()
+        }
+
+        // Instant <50ms dismissal on keyDown so typing flow is never interrupted or visually obscured.
+        cancelProactiveTimers()
+        if proactiveController?.state.isVisible == true {
+            proactiveController?.notifyUserTyped()
+            hideProactiveChip()
+            activeProactiveCandidate = nil
+        } else if isKeyDown {
+            proactiveController?.notifyUserTyped()
+        }
+
+        guard !isKeyDown,
+              proactiveController != nil,
+              isProactiveEnabledProvider(),
+              !session.state.isVisible,
+              latestSnapshot == nil else {
+            return
+        }
+
+        scheduleProactivePauseChecks(generation: keystrokeGeneration)
+    }
+
+    private func scheduleProactivePauseChecks(generation: UInt64) {
+        cancelProactiveTimers()
+
+        // 1.0s Sentence-End probe (only triggers if sentence ends with `.`, `?`, `!`).
+        let sentenceCheck = DispatchWorkItem { [weak self] in
+            self?.runProactiveProbe(expectedGeneration: generation, elapsedIdleMs: ProactiveTimings.sentenceEndDelayMs)
+        }
+        sentenceEndTimer = sentenceCheck
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(ProactiveTimings.sentenceEndDelayMs),
+            execute: sentenceCheck
+        )
+
+        // 2.2s Idle-Pause probe (handles unpunctuated chat sentences like Slack/Messages).
+        let idleCheck = DispatchWorkItem { [weak self] in
+            self?.runProactiveProbe(expectedGeneration: generation, elapsedIdleMs: ProactiveTimings.idlePauseDelayMs)
+        }
+        idlePauseTimer = idleCheck
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .milliseconds(ProactiveTimings.idlePauseDelayMs),
+            execute: idleCheck
+        )
+    }
+
+    private func runProactiveProbe(expectedGeneration: UInt64, elapsedIdleMs: Int) {
+        guard expectedGeneration == keystrokeGeneration,
+              let proactiveController,
+              isProactiveEnabledProvider(),
+              !session.state.isVisible,
+              latestSnapshot == nil,
+              !proactiveController.state.isVisible else {
+            return
+        }
+
+        // Respect post-deletion cooldown so covert self-revision bursts never trigger unwanted inference.
+        if let lastDel = lastDeletionTimestamp {
+            let msSinceDel = Int(Date().timeIntervalSince(lastDel) * 1000)
+            if msSinceDel < ProactiveTimings.postDeletionCooldownMs {
+                return
+            }
+        }
+
+        monitor.probeProactiveSentenceReadOnlyAsync { [weak self] candidate in
+            guard let self,
+                  expectedGeneration == self.keystrokeGeneration,
+                  let candidate,
+                  !self.session.state.isVisible,
+                  self.latestSnapshot == nil else {
+                return
+            }
+
+            let launched = proactiveController.evaluateCandidate(
+                anchor: candidate.toAnchor(),
+                bundleIdentifier: candidate.bundleIdentifier,
+                isSecureField: IsSecureEventInputEnabled(),
+                isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                elapsedIdleMs: elapsedIdleMs
+            )
+            if launched {
+                self.activeProactiveCandidate = candidate
+                // Cancel the slower idle timer if sentence-end already triggered.
+                self.idlePauseTimer?.cancel()
+                self.idlePauseTimer = nil
+            }
+        }
+    }
+
+    private func cancelProactiveTimers() {
+        sentenceEndTimer?.cancel()
+        sentenceEndTimer = nil
+        idlePauseTimer?.cancel()
+        idlePauseTimer = nil
+    }
+
+    private func handleProactiveStateChange(_ state: ProactiveState) {
+        guard case .ready(let suggestion) = state,
+              let revised = suggestion.revisedText,
+              !session.state.isVisible,
+              latestSnapshot == nil else {
+            hideProactiveChip()
+            return
+        }
+
+        showProactiveChip(
+            previewText: revised,
+            near: activeProactiveCandidate?.sentenceBoundsAppKit
+        )
+    }
+
+    @discardableResult
+    private func activateProactiveSuggestion() -> Bool {
+        guard let proactiveController,
+              proactiveController.state.isVisible,
+              let candidate = activeProactiveCandidate else {
+            return false
+        }
+
+        let chipFrame = (proactiveChipPanel?.isVisible == true) ? proactiveChipPanel?.frame : nil
+        guard let suggestion = proactiveController.consumeReadySuggestion() else {
+            return false
+        }
+        hideProactiveChip()
+        activeProactiveCandidate = nil
+        cancelProactiveTimers()
+
+        guard let liveSnapshot = monitor.selectProactiveCandidateSync(candidate) else {
+            return false
+        }
+
+        lastPillAnchorRect = chipFrame
+        activePopoverAnchorSession = nil
+        capturedSnapshot = liveSnapshot
+        latestSnapshot = liveSnapshot
+        hidePill()
+        hideToast()
+
+        return session.presentPrecomputed(
+            anchor: liveSnapshot.toAnchor(),
+            outcome: suggestion.outcome,
+            style: suggestion.style,
+            isSecureField: IsSecureEventInputEnabled()
+        )
+    }
+
+    private func dismissProactiveSuggestion() {
+        cancelProactiveTimers()
+        proactiveController?.dismissCurrentSuggestion()
+        hideProactiveChip()
+        activeProactiveCandidate = nil
+    }
+
+    private func showProactiveChip(previewText: String, near sentenceBounds: CGRect?) {
+        let view = ProactiveChipView(
+            previewText: previewText,
+            onInspect: { [weak self] in
+                _ = self?.activateProactiveSuggestion()
+            },
+            onDismiss: { [weak self] in
+                self?.dismissProactiveSuggestion()
+            }
+        )
+
+        if let hosting = proactiveChipHostingView, let panel = proactiveChipPanel {
+            hosting.rootView = view
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            let origin = panelOrigin(near: sentenceBounds, size: size, preferAbove: true)
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            panel.orderFrontRegardless()
+        } else {
+            let hosting = FirstMouseHostingView(rootView: view)
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            let origin = panelOrigin(near: sentenceBounds, size: size, preferAbove: true)
+            let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: size))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            panel.contentView = hosting
+            panel.orderFrontRegardless()
+            proactiveChipHostingView = hosting
+            proactiveChipPanel = panel
+        }
+    }
+
+    private func hideProactiveChip() {
+        proactiveChipPanel?.orderOut(nil)
     }
 
     // MARK: - Actions
@@ -472,8 +728,9 @@ final class FloatingPanelController {
                 with: revisedText,
                 captureLiveSnapshot: { live }
             )
-            session.didCompleteReplacement()
+            latestSnapshot = nil
             capturedSnapshot = nil
+            session.didCompleteReplacement()
             hidePreview()
             hidePill()
         } catch {

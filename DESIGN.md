@@ -142,13 +142,13 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 
 - **Floating Refine Pill (Passive):** `30pt` tall translucent capsule (`SmallDiffMark` + `Refine`), `6pt` near selection.
 - **Floating Preview Popover:** Fixed `392pt` width (`14pt` padding), `24pt` top header (`Minimal | Native` + `×`), unified inset content well (`minHeight: 78pt`, scroll cap `216pt`), `28pt` single-row action footer (`Clean/Diff [D]` or `Try Native [N]` left; `Cancel` + System Blue `Replace ↩` / `Done ↩` right).
-- **macOS Control Center:** Clean `580×520pt` window, unified header (`Status` · `Try It` · `Model`), uniform `16pt` page padding across all 3 tabs, `11pt` grouped cards, zero bottom clipping.
-- **iOS Companion & Keyboard:** Native `List(.insetGrouped)`, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with persistent `Minimal | Native` switch, uniform `144pt` inset preview well (`secondarySystemGroupedBackground` + hairline border), and fixed `32pt` footer bar across all states.
+- **macOS Control Center:** Clean `580×580pt` window, unified header (`Status` · `Try It` · `Model`), uniform `16pt` page padding across all 3 tabs, `11pt` grouped cards, opt-in `Proactive Suggestions (Beta)` row, zero bottom clipping.
+- **iOS Companion & Keyboard:** Native `List(.insetGrouped)` with **SayKey** voice dictation + setup/model config, Large Title navigation, `44×44pt` touch targets, keyboard top bar (`38pt`) with persistent `Minimal | Native` switch, uniform `144pt` inset preview well (`secondarySystemGroupedBackground` + hairline border), and fixed `32pt` footer bar across all states (no iOS Proactive).
 
 ## Elevation & Depth
 
 - **Window Interiors:** Flat tonal layering (`windowBackground` → inset `controlBackground` with hairline separators). Zero drop shadows inside regular windows.
-- **Floating Surfaces:** Native `.regularMaterial` vibrancy + soft ambient shadow (`0 6px 16px rgba(0,0,0,0.22)` for popovers, `0 2px 7px rgba(0,0,0,0.16)` for pills) + `0.8pt` hairline edge rim.
+- **Floating Surfaces:** Native `.regularMaterial` vibrancy + soft ambient shadow (`0 6px 16px rgba(0,0,0,0.22)` for popovers, `0 2px 7px rgba(0,0,0,0.16)` for pills/chips) + `0.8pt` hairline edge rim.
 
 ## Shapes
 
@@ -164,20 +164,21 @@ Pure Apple semantic system colors across both Light and Dark appearances — zer
 - **One visual style for both modes:** By default (`Clean`), both `Minimal` and `Native` render only the calm revised text inside the single `78pt+` inset well so the user compares directly against their still-visible original selection in the host app. Pressing `D` (`Diff`) toggles inline red-strikethrough / green-highlight word diff in the exact same well.
 - **Minimal ↔ Native bridge:** When `Minimal` finds no grammar issues, `Looks good` renders inside the same `78pt` inset well with a one-click **`Try Native [N]`** button in the footer.
 
-### Proactive Suggestion Card (macOS) & Suggestion Chip (iOS)
-- Triggered only after typing pauses (~1.4s) on a finished sentence in an editable, non-password field.
-- Pre-computes silently off-screen; appears ONLY if there is an actual suggestion (never pops a spinner or "Looks good" while typing!).
-- Dismisses immediately on `Esc` or the very next typed character; never steals window focus.
+### Proactive Suggestion Chip (macOS Opt-In Beta)
+- Grounded in real keystroke & HCI studies: `1.0s` pause after sentence-ending punctuation (`.`, `?`, `!`), `2.2s` pause for unpunctuated chat sentences, `1.2s` post-deletion cooldown, `14s` silent auto-fadeout.
+- Read-only Accessibility probe (never mutates caret or selection while typing), zero keylogging, strictly on-device (`Apple Intelligence` or loopback Ollama only), automatically excludes terminals, IDEs, password managers, code syntax, URLs, and Low Power Mode.
+- Pre-computes silently off-screen and floats a translucent `32pt` capsule (`SmallDiffMark` + 1-line truncated preview + `×`) ONLY when a meaningful improvement passes the significance filter — never shows spinners or "Looks good".
+- Vanishes in `<50ms` when the user keeps typing; clicking the chip or pressing `⌥⇧R` selects the sentence atomically and promotes the pre-computed result into the unified Preview Popover in `0ms`.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** use native Apple `.tint` (`Color.accentColor`) for all interactive buttons, segmented controls, and toggles on both macOS and iOS.
-- **Do** switch automatically from inline word-diff to a clean stacked `Original / Suggested` view when a Native rewrite changes more than ~55% of a sentence, avoiding unreadable red/green word-soup!
+- **Do** keep `Minimal` and `Native` on one unified preview surface (`Clean` revised text by default, `D` for inline word diff) so the original text stays readable in the source editor without double-nested cards.
 - **Do** offer a one-click **`Try Native (N)`** action right inside the `Looks good` state when Minimal finds no grammar errors — bridging the exact Chinglish pain point.
-- **Do** require explicit opt-in before enabling `Proactive` mode (especially on external cloud APIs) and always dismiss proactive cards immediately when the user keeps typing.
+- **Do** keep macOS `Proactive` strictly opt-in and on-device only, and dismiss proactive chips immediately on any keystroke.
 
 ### Don't:
 - **Don't** silently auto-replace text without user confirmation, even in Proactive mode.
-- **Don't** interrupt typing with loading spinners or "Looks good" notifications in Proactive mode.
+- **Don't** interrupt typing with loading spinners, "Looks good" notifications, or selection mutations in Proactive mode.
 - **Don't** use custom non-system accent colors on native Apple buttons or duplicate the app header as a second hero card.

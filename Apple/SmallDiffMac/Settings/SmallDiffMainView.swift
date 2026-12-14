@@ -60,7 +60,7 @@ struct SmallDiffMainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 580, height: 520)
+        .frame(width: 580, height: 580)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -312,9 +312,9 @@ struct SmallDiffMainView: View {
     }
 
     private var preferencesGroup: some View {
-        VStack(spacing: SmallDiffTokens.Spacing.sectionGap) {
+        VStack(spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text("Default Style")
                         .font(.subheadline.weight(.medium))
                     Text(coordinator.activeConfig.defaultStyle.shortDescription)
@@ -338,8 +338,39 @@ struct SmallDiffMainView: View {
 
             Divider()
 
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 6) {
+                        Text("Proactive Suggestions")
+                            .font(.subheadline.weight(.medium))
+                        Text("Beta")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    Text(coordinator.isActiveEndpointLocal
+                         ? "Quietly floats a chip after you pause on a sentence (on-device only; vanishes as you type)."
+                         : "Requires an on-device model (Apple Intelligence or local Ollama) for privacy.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { coordinator.activeConfig.proactiveEnabled && coordinator.isActiveEndpointLocal },
+                    set: { coordinator.setProactiveEnabled($0) }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .disabled(!coordinator.isActiveEndpointLocal)
+            }
+
+            Divider()
+
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text("Selection Refine Pill")
                         .font(.subheadline.weight(.medium))
                     Text("Show a floating Refine pill whenever you highlight editable English text.")
@@ -355,7 +386,7 @@ struct SmallDiffMainView: View {
             Divider()
 
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text("Launch at Login")
                         .font(.subheadline.weight(.medium))
                     Text("Keep SmallDiff available in the menu bar when you sign in.")
@@ -374,10 +405,10 @@ struct SmallDiffMainView: View {
             Divider()
 
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text("Global Shortcut")
                         .font(.subheadline.weight(.medium))
-                    Text("Refines your selection — or grabs the current sentence around the cursor. Press N for Native, D for Diff, ↩ to Replace.")
+                    Text("Refines selection, grabs current sentence, or opens a ready Proactive chip. N style · D diff · ↩ replace.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -393,7 +424,7 @@ struct SmallDiffMainView: View {
                     )
             }
         }
-        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .padding(11)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -408,7 +439,7 @@ struct SmallDiffMainView: View {
         HStack(alignment: .top, spacing: 8) {
             SmallDiffMarkView(size: 13)
                 .padding(.top, 1.5)
-            Text("SmallDiff stays in your menu bar after closing this window. Only selected text is sent when you trigger Refine; text is never stored.")
+            Text("SmallDiff stays in your menu bar after closing this window. Text is never stored; Proactive checks run on-device only.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

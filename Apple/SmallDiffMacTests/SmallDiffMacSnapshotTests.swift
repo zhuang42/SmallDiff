@@ -303,26 +303,28 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             "Loading and Error popovers must maintain consistent height (got \(loadingSize.height) vs \(errorSize.height))"
         )
 
-        // 13–16. Control Center Window (Status Ready, Permission Needed, Live Workbench full window, Model Settings)
+        // 13–16. Control Center Window (Status Ready + Proactive ON, Permission Needed, Live Workbench, Model Settings)
         let coordinator = SmallDiffMacCoordinator()
         defer { coordinator.shutdown() }
 
         coordinator.trustStatus = .trusted
         coordinator.isEnabled = true
+        coordinator.activeConfig.proactiveEnabled = true
         coordinator.selectedMainTab = .overview
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 520),
+            size: CGSize(width: 580, height: 580),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "13_mac_control_center_status_dark.png"
         )
 
         coordinator.trustStatus = .untrusted
+        coordinator.activeConfig.proactiveEnabled = false
         coordinator.selectedMainTab = .overview
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 520),
+            size: CGSize(width: 580, height: 580),
             appearanceName: .aqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "14_mac_control_center_permission_light.png"
@@ -345,7 +347,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
                 initialWorkbenchOutcome: wbOutcome,
                 initialWorkbenchLatencyMs: 310
             ),
-            size: CGSize(width: 580, height: 520),
+            size: CGSize(width: 580, height: 580),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "15_mac_workbench_native_dark.png"
@@ -354,10 +356,30 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         coordinator.selectedMainTab = .model
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 520),
+            size: CGSize(width: 580, height: 580),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "16_mac_model_settings_dark.png"
+        )
+
+        // 17 & 18. Proactive Suggestion Chip (Dark & Light)
+        let proactiveChip = ProactiveChipView(
+            previewText: "Could you take a look at this PR when you get a chance?",
+            onInspect: {},
+            onDismiss: {}
+        )
+        .padding(16)
+        _ = try renderMacSnapshot(
+            proactiveChip,
+            appearanceName: .darkAqua,
+            canvasBackground: NSColor(calibratedWhite: 0.14, alpha: 1),
+            fileName: "17_mac_proactive_chip_dark.png"
+        )
+        _ = try renderMacSnapshot(
+            proactiveChip,
+            appearanceName: .aqua,
+            canvasBackground: NSColor(calibratedWhite: 0.94, alpha: 1),
+            fileName: "18_mac_proactive_chip_light.png"
         )
     }
 

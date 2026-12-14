@@ -142,6 +142,23 @@ public final class ServiceConfigManager: @unchecked Sendable {
         callback?(updated)
     }
 
+    /// Persists opt-in macOS Proactive Suggestions preference immediately without requiring a connection test.
+    public func updateProactiveEnabled(_ enabled: Bool) {
+        lock.lock()
+        var updated = cachedConfig
+        let changed = updated.proactiveEnabled != enabled
+        updated.proactiveEnabled = enabled
+        cachedConfig = updated
+        let callback = onConfigChanged
+        lock.unlock()
+
+        guard changed || !hasSavedConfiguration else { return }
+        if let encoded = try? JSONEncoder().encode(updated) {
+            storage.set(encoded, forKey: SmallDiffStorageKeys.activeServiceConfig)
+        }
+        callback?(updated)
+    }
+
     private func persistActive(config: ServiceConfig, apiKey: String?) throws {
         let encoded = try JSONEncoder().encode(config)
         if let apiKey, !apiKey.isEmpty {

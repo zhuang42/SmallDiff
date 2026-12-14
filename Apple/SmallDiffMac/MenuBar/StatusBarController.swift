@@ -101,6 +101,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         toggleItem.state = coordinator.isEnabled ? .on : .off
         menu.addItem(toggleItem)
 
+        let proactiveItem = NSMenuItem(
+            title: coordinator.activeConfig.supportsOnDeviceProactive
+                ? "Proactive Suggestions (On-Device)"
+                : "Proactive Suggestions (Requires On-Device Model)",
+            action: #selector(handleToggleProactive),
+            keyEquivalent: ""
+        )
+        proactiveItem.target = self
+        proactiveItem.state = (coordinator.activeConfig.proactiveEnabled && coordinator.activeConfig.supportsOnDeviceProactive) ? .on : .off
+        proactiveItem.isEnabled = coordinator.activeConfig.supportsOnDeviceProactive && coordinator.isEnabled
+        menu.addItem(proactiveItem)
+
         let styleParent = NSMenuItem(
             title: "Default Style: \(coordinator.activeConfig.defaultStyle.displayName)",
             action: nil,
@@ -209,6 +221,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func handleToggleEnabled() {
         coordinator.isEnabled.toggle()
         refreshAppearance()
+    }
+
+    @objc private func handleToggleProactive() {
+        coordinator.setProactiveEnabled(!coordinator.activeConfig.proactiveEnabled)
+        rebuildMenu()
     }
 
     @objc private func handleSelectMinimalStyle() {

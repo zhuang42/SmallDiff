@@ -93,19 +93,22 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
     public var modelName: String
     public var timeoutSeconds: TimeInterval
     public var defaultStyle: RefineStyle
+    public var proactiveEnabled: Bool
 
     public init(
         provider: ProviderKind,
         baseURLString: String,
         modelName: String,
         timeoutSeconds: TimeInterval = 15,
-        defaultStyle: RefineStyle = .minimal
+        defaultStyle: RefineStyle = .minimal,
+        proactiveEnabled: Bool = false
     ) {
         self.provider = provider
         self.baseURLString = baseURLString
         self.modelName = modelName
         self.timeoutSeconds = timeoutSeconds
         self.defaultStyle = defaultStyle
+        self.proactiveEnabled = proactiveEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -114,6 +117,7 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         case modelName
         case timeoutSeconds
         case defaultStyle
+        case proactiveEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +127,17 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         self.modelName = try container.decode(String.self, forKey: .modelName)
         self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 15
         self.defaultStyle = try container.decodeIfPresent(RefineStyle.self, forKey: .defaultStyle) ?? .minimal
+        self.proactiveEnabled = try container.decodeIfPresent(Bool.self, forKey: .proactiveEnabled) ?? false
+    }
+
+    /// Proactive background analysis is strictly restricted to on-device / loopback endpoints
+    /// so user typing is never silently streamed to remote cloud services.
+    public var supportsOnDeviceProactive: Bool {
+        if !provider.requiresNetworkEndpoint {
+            return true
+        }
+        guard let url = normalizedBaseURL else { return false }
+        return EndpointTrust.classify(url: url) == .loopback
     }
 
     public static let appleOnDeviceDefault = ServiceConfig(
@@ -130,7 +145,8 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         baseURLString: "apple://on-device",
         modelName: "Apple System Language Model",
         timeoutSeconds: 15,
-        defaultStyle: .minimal
+        defaultStyle: .minimal,
+        proactiveEnabled: false
     )
 
     public static let macOSDefault = ServiceConfig(
@@ -138,7 +154,8 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         baseURLString: "http://127.0.0.1:11434",
         modelName: "gemma4:e4b",
         timeoutSeconds: 15,
-        defaultStyle: .minimal
+        defaultStyle: .minimal,
+        proactiveEnabled: false
     )
 
     public static let iOSDefault = ServiceConfig(

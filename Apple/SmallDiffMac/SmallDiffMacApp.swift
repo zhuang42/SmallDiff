@@ -24,6 +24,7 @@ final class SmallDiffMacCoordinator {
 
     let configManager: ServiceConfigManager
     let sessionController: RefineSessionController
+    let proactiveController: ProactiveSuggestionController
     let selectionMonitor: AXSelectionMonitor
     let panelController: FloatingPanelController
     private let refineClient: MacHybridRefineClient
@@ -57,7 +58,7 @@ final class SmallDiffMacCoordinator {
     private var hotkeyManager: GlobalHotkeyManager?
 
     var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
     }
 
     var menuStatusHeadline: String {
@@ -79,11 +80,7 @@ final class SmallDiffMacCoordinator {
     }
 
     var isActiveEndpointLocal: Bool {
-        if !activeConfig.provider.requiresNetworkEndpoint {
-            return true
-        }
-        guard let url = activeConfig.normalizedBaseURL else { return false }
-        return EndpointTrust.classify(url: url) == .loopback
+        activeConfig.supportsOnDeviceProactive
     }
 
     init() {
@@ -98,19 +95,26 @@ final class SmallDiffMacCoordinator {
             client: client
         )
         let session = RefineSessionController(client: client, configManager: configManager)
+        let proactive = ProactiveSuggestionController(client: client, configManager: configManager)
         let monitor = AXSelectionMonitor()
         let panels = FloatingPanelController(
             session: session,
+            proactiveController: proactive,
             monitor: monitor,
             activeModelLabelProvider: {
                 let cfg = configManager.activeConfig
                 return cfg.provider == .appleOnDevice ? "On-Device" : cfg.modelName
+            },
+            isProactiveEnabledProvider: {
+                let cfg = configManager.activeConfig
+                return cfg.proactiveEnabled && cfg.supportsOnDeviceProactive
             }
         )
 
         self.refineClient = client
         self.configManager = configManager
         self.sessionController = session
+        self.proactiveController = proactive
         self.selectionMonitor = monitor
         self.panelController = panels
         self.activeConfig = configManager.activeConfig
@@ -118,6 +122,7 @@ final class SmallDiffMacCoordinator {
         configManager.onConfigChanged = { [weak self] updated in
             Task { @MainActor [weak self] in
                 self?.activeConfig = updated
+                self?.panelController.notifyProactivePreferenceChanged()
                 self?.onStatusChanged?()
                 if updated.provider == .appleOnDevice {
                     MacHybridRefineClient.prewarmIfAvailable(style: updated.defaultStyle)
@@ -176,12 +181,21 @@ final class SmallDiffMacCoordinator {
     func handleActiveConfigUpdated() {
         configManager.reloadFromStorage()
         activeConfig = configManager.activeConfig
+        panelController.notifyProactivePreferenceChanged()
         onStatusChanged?()
     }
 
     func setDefaultStyle(_ style: RefineStyle) {
         configManager.updateDefaultStyle(style)
         activeConfig = configManager.activeConfig
+        onStatusChanged?()
+    }
+
+    func setProactiveEnabled(_ enabled: Bool) {
+        let allowed = enabled && activeConfig.supportsOnDeviceProactive
+        configManager.updateProactiveEnabled(allowed)
+        activeConfig = configManager.activeConfig
+        panelController.notifyProactivePreferenceChanged()
         onStatusChanged?()
     }
 
@@ -227,7 +241,7 @@ final class SmallDiffMacCoordinator {
 
         let rootView = SmallDiffMainView(coordinator: self)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 580),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

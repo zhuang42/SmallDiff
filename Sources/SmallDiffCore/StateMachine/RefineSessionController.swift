@@ -115,6 +115,25 @@ public final class RefineSessionController {
         return true
     }
 
+    /// Promotes a pre-computed on-device Proactive suggestion directly into the standard preview state
+    /// with 0ms wait and zero redundant model calls, while preserving full staleness and style-switch safety.
+    @discardableResult
+    public func presentPrecomputed(
+        anchor: SelectionAnchor,
+        outcome: RefineOutcome,
+        style: RefineStyle,
+        isSecureField: Bool
+    ) -> Bool {
+        guard !isSecureField,
+              !anchor.selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        invalidateInFlight()
+        activeStyle = style
+        state = .preview(anchor: anchor, outcome: outcome, showDiff: false, isSelectionStale: false)
+        return true
+    }
+
     /// Switches between `Minimal` and `Native` on the active session and re-refines the same anchor.
     /// Cancels any previous in-flight generation so stale responses cannot overwrite the new style.
     @discardableResult

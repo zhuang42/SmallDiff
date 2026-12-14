@@ -443,7 +443,8 @@ struct MacSettingsView: View {
             provider: provider,
             baseURLString: baseURLString,
             modelName: modelName,
-            defaultStyle: configManager.activeConfig.defaultStyle
+            defaultStyle: configManager.activeConfig.defaultStyle,
+            proactiveEnabled: configManager.activeConfig.proactiveEnabled
         )
         let key = apiKey
         Task {

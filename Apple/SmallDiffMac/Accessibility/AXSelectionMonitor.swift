@@ -69,6 +69,29 @@ struct MacSelectionSnapshot {
     }
 }
 
+/// Read-only snapshot of a completed sentence around the caret for macOS Proactive mode.
+/// Captured without mutating the editor's selection or caret so ongoing typing is never disrupted.
+struct MacProactiveCandidate {
+    let pid: pid_t
+    let bundleIdentifier: String?
+    let element: AXUIElement
+    let sentenceRange: CFRange
+    let caretRange: CFRange
+    let sentenceText: String
+    let valueDigest: String
+    let sentenceBoundsAppKit: CGRect?
+
+    func toAnchor() -> SelectionAnchor {
+        SelectionAnchor(
+            sourceID: "\(pid):\(CFHash(element))",
+            selectedText: sentenceText,
+            rangeLocation: sentenceRange.location,
+            rangeLength: sentenceRange.length,
+            contextDigest: valueDigest
+        )
+    }
+}
+
 enum SelectionProbeResult {
     case found(MacSelectionSnapshot)
     case untrusted
@@ -156,10 +179,14 @@ final class AXSelectionMonitor {
     }
 
     var onSnapshotChanged: ((MacSelectionSnapshot?) -> Void)?
+    /// Fired on non-modifier keyDown/keyUp for Proactive pause timing & instant chip dismissal.
+    /// Passes `(isKeyDown, isDeletionKey)` ONLY — never inspects or buffers typed characters.
+    var onKeystrokeActivity: ((Bool, Bool) -> Void)?
 
     private let axQueue = DispatchQueue(label: "com.smalldiff.ax.monitor", qos: .userInteractive)
     private var workspaceObserver: NSObjectProtocol?
     private var mouseUpMonitor: Any?
+    private var keyDownMonitor: Any?
     private var keyUpMonitor: Any?
     private var fallbackPollTimer: Timer?
     private var pendingRefreshWorkItem: DispatchWorkItem?
@@ -200,8 +227,20 @@ final class AXSelectionMonitor {
         mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
             self?.scheduleRefresh(delayMilliseconds: 65)
         }
-        keyUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp]) { [weak self] _ in
+        keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            let mods = event.modifierFlags.intersection([.command, .control, .option])
+            if !mods.isEmpty { return }
+            let code = Int(event.keyCode)
+            let isDelete = (code == kVK_Delete || code == kVK_ForwardDelete)
+            self?.onKeystrokeActivity?(true, isDelete)
+        }
+        keyUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp]) { [weak self] event in
             self?.scheduleRefresh(delayMilliseconds: 85)
+            let mods = event.modifierFlags.intersection([.command, .control, .option])
+            if !mods.isEmpty { return }
+            let code = Int(event.keyCode)
+            let isDelete = (code == kVK_Delete || code == kVK_ForwardDelete)
+            self?.onKeystrokeActivity?(false, isDelete)
         }
 
         // Lightweight fallback poll catches web/Electron editors that don't emit AXSelectedTextChanged reliably.
@@ -236,6 +275,10 @@ final class AXSelectionMonitor {
         if let mouseUpMonitor {
             NSEvent.removeMonitor(mouseUpMonitor)
             self.mouseUpMonitor = nil
+        }
+        if let keyDownMonitor {
+            NSEvent.removeMonitor(keyDownMonitor)
+            self.keyDownMonitor = nil
         }
         if let keyUpMonitor {
             NSEvent.removeMonitor(keyUpMonitor)
@@ -337,6 +380,145 @@ final class AXSelectionMonitor {
                 wasAutoSelectedSentence: true
             )
         )
+    }
+
+    /// Read-only background probe used by macOS Proactive mode after a typing pause.
+    /// NEVER mutates the editor's caret or selection; fails closed if the field is secure, non-editable,
+    /// already has an active selection, or does not expose settable `kAXSelectedTextRangeAttribute`.
+    @MainActor
+    func probeProactiveSentenceReadOnlyAsync(completion: @escaping @MainActor (MacProactiveCandidate?) -> Void) {
+        let context = ProbeContext.captureCurrent()
+        let selfPID = self.selfPID
+        axQueue.async { [weak self] in
+            let candidate = self?.probeProactiveSentenceReadOnly(selfPID: selfPID, context: context)
+            DispatchQueue.main.async {
+                completion(candidate)
+            }
+        }
+    }
+
+    private func probeProactiveSentenceReadOnly(
+        selfPID: pid_t,
+        context: ProbeContext
+    ) -> MacProactiveCandidate? {
+        guard AccessibilityPermissions.isTrusted(prompt: false),
+              !context.isSecureEventInput,
+              let pid = context.frontmostPID,
+              pid != selfPID else {
+            return nil
+        }
+
+        guard let element = copyFocusedElement(for: pid) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.4)
+        guard !isSecureTextElement(element) else { return nil }
+
+        let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+        guard isEditableElement(element, role: role) else { return nil }
+
+        guard Self.isAttributeSettable(element, attribute: kAXSelectedTextRangeAttribute as CFString),
+              let caretRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString),
+              caretRange.length == 0,
+              let fullText = Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString),
+              let extracted = SentenceExtractor.extractSentence(in: fullText, caretUTF16Offset: caretRange.location) else {
+            return nil
+        }
+
+        let sentenceRange = CFRange(location: extracted.locationUTF16, length: extracted.lengthUTF16)
+        let nsText = fullText as NSString
+        guard sentenceRange.location >= 0,
+              sentenceRange.length > 0,
+              sentenceRange.location + sentenceRange.length <= nsText.length,
+              nsText.substring(with: NSRange(location: sentenceRange.location, length: sentenceRange.length)) == extracted.text else {
+            return nil
+        }
+
+        guard let digest = SelectionAnchor.localDigest(fullText) else {
+            return nil
+        }
+
+        let exactQuartz = Self.copyBoundsForRange(element, range: sentenceRange)
+            ?? Self.copyBoundsForRange(element, range: caretRange)
+        let boundsAppKit: CGRect?
+        if let exactQuartz {
+            boundsAppKit = Self.convertQuartzRectToAppKit(exactQuartz, primaryScreenHeight: context.primaryScreenHeight)
+        } else if let frame = Self.copyElementFrame(element) {
+            if frame.height <= 64 {
+                boundsAppKit = Self.convertQuartzRectToAppKit(frame, primaryScreenHeight: context.primaryScreenHeight)
+            } else {
+                // Multi-line web/Electron editors without AXBoundsForRange: anchor peripherally near the top-right edge of the input.
+                let peripheralQuartz = CGRect(
+                    x: max(frame.minX + 12, frame.maxX - 280),
+                    y: frame.minY + 12,
+                    width: min(260, max(40, frame.width - 24)),
+                    height: 24
+                )
+                boundsAppKit = Self.convertQuartzRectToAppKit(peripheralQuartz, primaryScreenHeight: context.primaryScreenHeight)
+            }
+        } else {
+            boundsAppKit = nil
+        }
+
+        return MacProactiveCandidate(
+            pid: pid,
+            bundleIdentifier: context.frontmostBundleID,
+            element: element,
+            sentenceRange: sentenceRange,
+            caretRange: caretRange,
+            sentenceText: extracted.text,
+            valueDigest: digest,
+            sentenceBoundsAppKit: boundsAppKit
+        )
+    }
+
+    /// Invoked ONLY when the user explicitly clicks the Proactive Chip or presses `⌥⇧R` while a Proactive
+    /// suggestion is ready. Verifies the live document and caret still match the pre-computed candidate,
+    /// then highlights the exact sentence range so the user sees it selected and replacement stays 100% atomic.
+    @MainActor
+    func selectProactiveCandidateSync(_ candidate: MacProactiveCandidate) -> MacSelectionSnapshot? {
+        let context = ProbeContext.captureCurrent()
+        let selfPID = self.selfPID
+        return axQueue.sync {
+            guard AccessibilityPermissions.isTrusted(prompt: false),
+                  !context.isSecureEventInput,
+                  context.frontmostPID == candidate.pid,
+                  let liveElement = copyFocusedElement(for: candidate.pid),
+                  CFEqual(liveElement, candidate.element),
+                  !isSecureTextElement(liveElement),
+                  let liveCaret = Self.copyRangeAttribute(liveElement, attribute: kAXSelectedTextRangeAttribute as CFString),
+                  liveCaret.location == candidate.caretRange.location,
+                  liveCaret.length == 0,
+                  let liveValue = Self.copyStringAttribute(liveElement, attribute: kAXValueAttribute as CFString),
+                  SelectionAnchor.localDigest(liveValue) == candidate.valueDigest else {
+                return nil
+            }
+
+            var targetRange = candidate.sentenceRange
+            guard let axRange = AXValueCreate(.cfRange, &targetRange),
+                  AXUIElementSetAttributeValue(liveElement, kAXSelectedTextRangeAttribute as CFString, axRange) == .success else {
+                return nil
+            }
+
+            guard case .found(let liveSnapshot) = probeFocusedSelection(selfPID: selfPID, context: context),
+                  liveSnapshot.selectedText == candidate.sentenceText else {
+                var restore = liveCaret
+                if let axRestore = AXValueCreate(.cfRange, &restore) {
+                    AXUIElementSetAttributeValue(liveElement, kAXSelectedTextRangeAttribute as CFString, axRestore)
+                }
+                return nil
+            }
+
+            return MacSelectionSnapshot(
+                pid: liveSnapshot.pid,
+                bundleIdentifier: liveSnapshot.bundleIdentifier,
+                element: liveSnapshot.element,
+                selectedRange: liveSnapshot.selectedRange,
+                markerRangeHash: liveSnapshot.markerRangeHash,
+                selectedText: liveSnapshot.selectedText,
+                valueDigest: liveSnapshot.valueDigest,
+                selectionBoundsAppKit: liveSnapshot.selectionBoundsAppKit,
+                wasAutoSelectedSentence: true
+            )
+        }
     }
 
     private func handleActivatedApp(_ app: NSRunningApplication) {
