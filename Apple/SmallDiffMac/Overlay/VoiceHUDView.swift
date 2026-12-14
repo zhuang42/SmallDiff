@@ -8,6 +8,7 @@ struct VoiceHUDView: View {
     let state: MacVoiceHUDState
     let engineBadge: String
     let modeLabel: String
+    var pushToTalkKeyLabel: String? = nil
     let onFinish: () -> Void
     let onCancel: () -> Void
     let onApproveConsent: () -> Void
@@ -333,9 +334,15 @@ struct VoiceHUDView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 9))
-                        Text(state.sourceText == nil ? "Done" : "Apply Edit")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        keycap("↩", inverted: true)
+                        if let holdKey = pushToTalkKeyLabel {
+                            Text(state.sourceText == nil ? "Release to Insert" : "Release to Edit")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            keycap(holdKey, inverted: true)
+                        } else {
+                            Text(state.sourceText == nil ? "Done" : "Apply Edit")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            keycap("↩", inverted: true)
+                        }
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 11)

@@ -571,18 +571,19 @@ public actor GeminiLiveTranscribeSession {
     }
 
     private static func appendVerbatimSegment(existing: String, segment: String) -> String {
+        let cleanExisting = existing.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSegment = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanSegment.isEmpty else { return existing }
-        guard !existing.isEmpty else { return cleanSegment }
+        guard !cleanSegment.isEmpty else { return cleanExisting }
+        guard !cleanExisting.isEmpty else { return cleanSegment }
 
-        // Avoid inserting an ASCII space between CJK characters.
-        let lastScalar = existing.unicodeScalars.last
+        // Avoid inserting an ASCII space between CJK characters or double spaces across pauses.
+        let lastScalar = cleanExisting.unicodeScalars.last
         let firstScalar = cleanSegment.unicodeScalars.first
         if let lastScalar, let firstScalar,
            (isCJK(lastScalar) || isCJK(firstScalar)) {
-            return existing + cleanSegment
+            return cleanExisting + cleanSegment
         }
-        return existing + " " + cleanSegment
+        return cleanExisting + " " + cleanSegment
     }
 
     private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {

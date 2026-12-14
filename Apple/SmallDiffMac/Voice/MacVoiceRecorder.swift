@@ -50,9 +50,9 @@ enum MacVoiceHUDState: Equatable {
     }
 }
 
-/// Real-time 16 kHz mono PCM16 audio capturer & Gemini Live / Cloud Voice engine for macOS.
-/// Streams 100 ms raw PCM chunks to `GeminiLiveTranscribeSession` while keeping a RAM-only copy
-/// for automatic zero-data-retention fallback (`gemini-transcribe-1`) if a proxy blocks WebSockets.
+/// Real-time 16 kHz mono PCM16 audio capturer & unified SayKey dictation controller for macOS.
+/// Streams 100 ms raw PCM16 chunks into any `VoiceDictationSession` (Google Gemini Transcribe Live 1
+/// or Apple On-Device SpeechAnalyzer / SFSpeechRecognizer) with zero hidden cross-engine fallback.
 @MainActor
 @Observable
 final class MacVoiceRecorder {
@@ -67,21 +67,23 @@ final class MacVoiceRecorder {
     var onStateChange: ((MacVoiceHUDState) -> Void)?
 
     private let voiceConfigManager: VoiceConfigManager
-    private let cloudClient: CloudVoiceClient
+    private let dictationProvider: any VoiceDictationProvider
 
     private var audioEngine: AVAudioEngine?
-    private var liveSession: GeminiLiveTranscribeSession?
+    private var activeSession: (any VoiceDictationSession)?
+    private var sessionStartTask: Task<Void, Never>?
+    private var sessionStartError: VoiceError?
     private var elapsedTimer: Timer?
     private var startedAt: Date?
 
     private let samplesLock = NSLock()
-    private var recordedSamples: [Int16] = []
     private var streamChunkBuffer: [Int16] = []
+    private var totalSampleCount: Int = 0
 
     private var currentSourceText: String?
+    private var pendingContextSnippet: String?
     private var currentContextTerms: [String] = []
     private var currentConfig: VoiceServiceConfig = .macOSDefault
-    private var currentAPIKey: String?
     private var latestInterimText: String = ""
     private var latestFinalizedText: String = ""
     private var latestAudioLevel: Float = 0
@@ -89,41 +91,45 @@ final class MacVoiceRecorder {
 
     init(
         voiceConfigManager: VoiceConfigManager,
-        cloudClient: CloudVoiceClient = CloudVoiceClient()
+        dictationProvider: any VoiceDictationProvider = AppleOnDeviceDictationSession.makeProvider()
     ) {
         self.voiceConfigManager = voiceConfigManager
-        self.cloudClient = cloudClient
+        self.dictationProvider = dictationProvider
     }
 
     func requestConsentOrStart(sourceText: String?, contextSnippet: String? = nil) {
         voiceConfigManager.reloadFromStorage()
         let config = voiceConfigManager.activeConfig
+        let effectiveSourceText = config.engine.supportsVoiceEditing ? sourceText : nil
 
         if config.engine.requiresNetwork && voiceConfigManager.requiresConsent(for: config),
            let origin = config.originKey {
-            currentSourceText = sourceText
-            currentContextTerms = ContextTermExtractor.extractTerms(from: contextSnippet ?? sourceText ?? "")
+            currentSourceText = effectiveSourceText
+            pendingContextSnippet = contextSnippet ?? sourceText
+            currentContextTerms = ContextTermExtractor.extractTerms(from: pendingContextSnippet ?? "")
             hudState = .awaitingExternalConsent(
                 destination: config.displayDestination,
                 originKey: origin,
-                sourceText: sourceText
+                sourceText: effectiveSourceText
             )
             return
         }
 
-        startRecording(sourceText: sourceText, contextSnippet: contextSnippet)
+        startRecording(sourceText: effectiveSourceText, contextSnippet: contextSnippet ?? sourceText)
     }
 
     func approveConsentAndStart() {
         guard case .awaitingExternalConsent(_, let originKey, let sourceText) = hudState else { return }
         voiceConfigManager.recordConsent(forOrigin: originKey)
-        startRecording(sourceText: sourceText)
+        let savedSnippet = pendingContextSnippet
+        startRecording(sourceText: sourceText, contextSnippet: savedSnippet)
     }
 
     func startRecording(sourceText: String?, contextSnippet: String? = nil) {
         voiceConfigManager.reloadFromStorage()
         let config = voiceConfigManager.activeConfig
         let apiKey = voiceConfigManager.effectiveAPIKey()
+        let effectiveSourceText = config.engine.supportsVoiceEditing ? sourceText : nil
 
         if config.engine.requiresNetwork {
             do {
@@ -132,75 +138,106 @@ final class MacVoiceRecorder {
                     hudState = .error(
                         message: "Add your \(config.engine.keyLabel) in Voice or Model Settings to use SayKey.",
                         isMissingKey: true,
-                        sourceText: sourceText
+                        sourceText: effectiveSourceText
                     )
                     return
                 }
             } catch let error as VoiceError {
-                hudState = .error(message: error.userMessage, isMissingKey: false, sourceText: sourceText)
+                hudState = .error(message: error.userMessage, isMissingKey: false, sourceText: effectiveSourceText)
                 return
             } catch {
-                hudState = .error(message: error.localizedDescription, isMissingKey: false, sourceText: sourceText)
+                hudState = .error(message: error.localizedDescription, isMissingKey: false, sourceText: effectiveSourceText)
                 return
             }
-        } else {
-            hudState = .error(
-                message: "Select Google Gemini Live 1 or a Cloud ASR engine in Voice Settings on macOS.",
-                isMissingKey: false,
-                sourceText: sourceText
-            )
+        }
+
+        let extractedTerms = ContextTermExtractor.extractTerms(from: contextSnippet ?? sourceText ?? "")
+        let localeID = config.simplifiedChinesePreferred ? "zh-CN" : "en-US"
+        let request = VoiceDictationRequest(
+            config: config,
+            apiKey: apiKey,
+            sourceText: effectiveSourceText,
+            contextTerms: extractedTerms,
+            locale: localeID
+        )
+
+        let session: any VoiceDictationSession
+        do {
+            session = try dictationProvider.makeSession(request: request)
+        } catch let error as VoiceError {
+            hudState = .error(message: error.userMessage, isMissingKey: false, sourceText: effectiveSourceText)
+            return
+        } catch {
+            hudState = .error(message: error.localizedDescription, isMissingKey: false, sourceText: effectiveSourceText)
             return
         }
 
         let turnID = UUID()
         activeTurnID = turnID
         currentConfig = config
-        currentAPIKey = apiKey
-        currentSourceText = sourceText
-        currentContextTerms = ContextTermExtractor.extractTerms(from: contextSnippet ?? sourceText ?? "")
+        currentSourceText = effectiveSourceText
+        pendingContextSnippet = contextSnippet ?? sourceText
+        currentContextTerms = extractedTerms
+        activeSession = session
+        sessionStartError = nil
         latestInterimText = ""
         latestFinalizedText = ""
         latestAudioLevel = 0
         resetSampleBuffers()
 
-        hudState = .connecting(sourceText: sourceText)
+        hudState = .connecting(sourceText: effectiveSourceText)
 
         Task { @MainActor [weak self] in
             guard let self, self.activeTurnID == turnID else { return }
             let granted = await self.requestMicrophoneAccess()
             guard self.activeTurnID == turnID else { return }
             guard granted else {
+                await session.cancel()
+                self.activeSession = nil
                 self.hudState = .error(
                     message: "Microphone access is required for SayKey. Enable SmallDiff in System Settings → Privacy & Security → Microphone.",
                     isMissingKey: false,
-                    sourceText: sourceText
+                    sourceText: effectiveSourceText
                 )
                 return
             }
 
-            // Launch Gemini Live WebSocket in parallel so audio capture starts at t=0ms with zero clipped syllables.
-            if config.engine.supportsLiveStreaming {
-                let session = GeminiLiveTranscribeSession(
-                    config: config,
-                    apiKey: apiKey,
-                    sourceText: sourceText,
-                    contextTerms: self.currentContextTerms,
-                    onEvent: { [weak self] event in
+            // Start backend session in parallel with mic capture so t=0ms opening audio is buffered and never clipped.
+            self.sessionStartTask = Task { [weak self] in
+                do {
+                    try await session.start { [weak self] event in
                         Task { @MainActor [weak self] in
-                            self?.handleLiveStreamEvent(event, turnID: turnID)
+                            self?.handleStreamEvent(event, turnID: turnID)
                         }
                     }
-                )
-                self.liveSession = session
-                Task { [weak self] in
-                    do {
-                        try await session.startConnection()
-                    } catch {
-                        // Do not abort recording immediately; stopAndFinalize will fall back seamlessly to unary ZDR Gemini 1.
-                        await MainActor.run {
-                            guard let self, self.activeTurnID == turnID else { return }
-                            self.liveSession = nil
-                        }
+                } catch let voiceError as VoiceError {
+                    await MainActor.run {
+                        guard let self, self.activeTurnID == turnID else { return }
+                        self.sessionStartError = voiceError
+                        self.stopAudioEngineAndTimer()
+                        self.activeSession = nil
+                        let isMissing = {
+                            if case .missingAPIKey = voiceError { return true }
+                            return false
+                        }()
+                        self.hudState = .error(
+                            message: voiceError.userMessage,
+                            isMissingKey: isMissing,
+                            sourceText: effectiveSourceText
+                        )
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard let self, self.activeTurnID == turnID else { return }
+                        let mapped = VoiceError.webSocketError(error.localizedDescription)
+                        self.sessionStartError = mapped
+                        self.stopAudioEngineAndTimer()
+                        self.activeSession = nil
+                        self.hudState = .error(
+                            message: mapped.userMessage,
+                            isMissingKey: false,
+                            sourceText: effectiveSourceText
+                        )
                     }
                 }
             }
@@ -208,8 +245,13 @@ final class MacVoiceRecorder {
             do {
                 try self.startAudioEngine(turnID: turnID)
                 self.startedAt = Date()
+                // Avoid overwriting an immediate session start error if startup already failed synchronously.
+                guard self.activeTurnID == turnID, self.sessionStartError == nil else {
+                    self.stopAudioEngineAndTimer()
+                    return
+                }
                 self.hudState = .listening(
-                    sourceText: sourceText,
+                    sourceText: effectiveSourceText,
                     interimText: "",
                     finalizedText: "",
                     audioLevel: 0.08,
@@ -217,12 +259,12 @@ final class MacVoiceRecorder {
                 )
                 self.startElapsedTimer(turnID: turnID)
             } catch {
-                await self.liveSession?.cancel()
-                self.liveSession = nil
+                await session.cancel()
+                self.activeSession = nil
                 self.hudState = .error(
                     message: "Could not start microphone: \(error.localizedDescription)",
                     isMissingKey: false,
-                    sourceText: sourceText
+                    sourceText: effectiveSourceText
                 )
             }
         }
@@ -234,66 +276,40 @@ final class MacVoiceRecorder {
         }
 
         stopAudioEngineAndTimer()
-        let samples = drainRecordedSamples()
         let remainingChunk = drainStreamChunkBuffer()
-        let duration = WAVEncoder.durationSeconds(sampleCount: samples.count)
-
+        let duration = WAVEncoder.durationSeconds(sampleCount: currentTotalSampleCount())
         let sourceText = currentSourceText
-        let config = currentConfig
-        let apiKey = currentAPIKey
-        let contextTerms = currentContextTerms
-        let session = liveSession
-        liveSession = nil
 
-        hudState = .finalizing(sourceText: sourceText, interimText: latestInterimText.isEmpty ? latestFinalizedText : latestInterimText)
+        hudState = .finalizing(
+            sourceText: sourceText,
+            interimText: latestInterimText.isEmpty ? latestFinalizedText : latestInterimText
+        )
 
-        // Validate audio gate locally before waiting on cloud (eliminates silence hallucinations).
-        do {
-            _ = try VoiceAudioGate.validateForCloudUpload(samples: samples)
-        } catch let error as VoiceError {
-            await session?.cancel()
-            guard activeTurnID == turnID else { return .failure(.cancelled) }
-            hudState = .error(message: error.userMessage, isMissingKey: false, sourceText: sourceText)
-            return .failure(error)
-        } catch {
-            await session?.cancel()
-            return .failure(.emptyAudio)
+        // Wait for session startup to finish before calling finish() so we never race start vs finish.
+        if let startTask = sessionStartTask {
+            await startTask.value
+            sessionStartTask = nil
         }
 
-        // 1. Primary path: finish Gemini Live WebSocket turn (~420ms finalization)
-        if let session {
-            if !remainingChunk.isEmpty {
-                await session.sendPCM16Chunk(Self.encodeRawPCM16(remainingChunk))
-            }
-            do {
-                let result = try await session.finishTurn(audioDurationSeconds: duration)
-                guard activeTurnID == turnID else { return .failure(.cancelled) }
-                activeTurnID = nil
-                hudState = .idle
-                return .success(result)
-            } catch let error as VoiceError {
-                guard activeTurnID == turnID else { return .failure(.cancelled) }
-                if error == .cancelled || error.isAuthError {
-                    hudState = .error(message: error.userMessage, isMissingKey: false, sourceText: sourceText)
-                    return .failure(error)
-                }
-                // Automatic graceful fallback to unary ZDR `gemini-transcribe-1` if WebSocket was blocked by proxy/network.
-            } catch {
-                guard activeTurnID == turnID else { return .failure(.cancelled) }
-            }
+        guard activeTurnID == turnID else {
+            return .failure(.cancelled)
         }
 
-        // 2. Unary batch path (or automatic fallback from Live WebSocket)
-        let wavData = WAVEncoder.encodePCM16Mono(samples: samples)
+        if let startError = sessionStartError {
+            return .failure(startError)
+        }
+
+        guard let session = activeSession else {
+            return .failure(.cancelled)
+        }
+        activeSession = nil
+
+        if !remainingChunk.isEmpty {
+            await session.feedPCM16(VoicePCM16Codec.encodeLittleEndian(remainingChunk))
+        }
+
         do {
-            let result = try await cloudClient.transcribe(
-                audioWAVData: wavData,
-                audioDurationSeconds: duration,
-                config: config,
-                apiKey: apiKey,
-                sourceText: sourceText,
-                contextTerms: contextTerms
-            )
+            let result = try await session.finish(audioDurationSeconds: duration)
             guard activeTurnID == turnID else { return .failure(.cancelled) }
             activeTurnID = nil
             hudState = .idle
@@ -308,16 +324,20 @@ final class MacVoiceRecorder {
             return .failure(error)
         } catch {
             guard activeTurnID == turnID else { return .failure(.cancelled) }
-            hudState = .error(message: error.localizedDescription, isMissingKey: false, sourceText: sourceText)
-            return .failure(.networkUnavailable(error.localizedDescription))
+            let mapped = VoiceError.networkUnavailable(error.localizedDescription)
+            hudState = .error(message: mapped.userMessage, isMissingKey: false, sourceText: sourceText)
+            return .failure(mapped)
         }
     }
 
     func cancel() {
         activeTurnID = nil
+        sessionStartTask?.cancel()
+        sessionStartTask = nil
+        sessionStartError = nil
         stopAudioEngineAndTimer()
-        let session = liveSession
-        liveSession = nil
+        let session = activeSession
+        activeSession = nil
         Task {
             await session?.cancel()
         }
@@ -325,6 +345,7 @@ final class MacVoiceRecorder {
         latestInterimText = ""
         latestFinalizedText = ""
         currentSourceText = nil
+        pendingContextSnippet = nil
         hudState = .idle
     }
 
@@ -398,11 +419,11 @@ final class MacVoiceRecorder {
 
             var chunkToSend: Data?
             self.samplesLock.lock()
-            self.recordedSamples.append(contentsOf: chunk)
+            self.totalSampleCount += chunk.count
             self.streamChunkBuffer.append(contentsOf: chunk)
-            // Stream ~100ms chunks (1,600 samples = 3,200 bytes) for ultra-low-latency live captions.
+            // Stream ~100 ms chunks (1,600 samples = 3,200 bytes) into the active VoiceDictationSession.
             if self.streamChunkBuffer.count >= 1_600 {
-                chunkToSend = Self.encodeRawPCM16(self.streamChunkBuffer)
+                chunkToSend = VoicePCM16Codec.encodeLittleEndian(self.streamChunkBuffer)
                 self.streamChunkBuffer.removeAll(keepingCapacity: true)
             }
             self.samplesLock.unlock()
@@ -410,9 +431,9 @@ final class MacVoiceRecorder {
             Task { @MainActor [weak self] in
                 guard let self, self.activeTurnID == turnID else { return }
                 self.latestAudioLevel = (self.latestAudioLevel * 0.45) + (scaledLevel * 0.55)
-                if let chunkToSend, let session = self.liveSession {
+                if let chunkToSend, let session = self.activeSession {
                     Task {
-                        await session.sendPCM16Chunk(chunkToSend)
+                        await session.feedPCM16(chunkToSend)
                     }
                 }
                 self.refreshListeningHUDState()
@@ -444,7 +465,7 @@ final class MacVoiceRecorder {
         }
     }
 
-    private func handleLiveStreamEvent(_ event: VoiceStreamEvent, turnID: UUID) {
+    private func handleStreamEvent(_ event: VoiceStreamEvent, turnID: UUID) {
         guard activeTurnID == turnID else { return }
         switch event {
         case .connected:
@@ -454,7 +475,6 @@ final class MacVoiceRecorder {
             refreshListeningHUDState()
         case .finalized(let text, _, _):
             latestFinalizedText = text
-            // Once finalized text updates in dictation mode, clear stale interim preview.
             if currentSourceText == nil {
                 latestInterimText = ""
             }
@@ -478,17 +498,9 @@ final class MacVoiceRecorder {
 
     private func resetSampleBuffers() {
         samplesLock.lock()
-        recordedSamples.removeAll(keepingCapacity: false)
         streamChunkBuffer.removeAll(keepingCapacity: false)
+        totalSampleCount = 0
         samplesLock.unlock()
-    }
-
-    private func drainRecordedSamples() -> [Int16] {
-        samplesLock.lock()
-        let copy = recordedSamples
-        recordedSamples.removeAll(keepingCapacity: false)
-        samplesLock.unlock()
-        return copy
     }
 
     private func drainStreamChunkBuffer() -> [Int16] {
@@ -499,24 +511,10 @@ final class MacVoiceRecorder {
         return copy
     }
 
-    private static func encodeRawPCM16(_ samples: [Int16]) -> Data {
-        var data = Data()
-        data.reserveCapacity(samples.count * MemoryLayout<Int16>.size)
-        for sample in samples {
-            var le = sample.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        return data
-    }
-}
-
-private extension VoiceError {
-    var isAuthError: Bool {
-        switch self {
-        case .unauthorized, .missingAPIKey, .sourceTextTooLarge:
-            return true
-        default:
-            return false
-        }
+    private func currentTotalSampleCount() -> Int {
+        samplesLock.lock()
+        let count = totalSampleCount
+        samplesLock.unlock()
+        return count
     }
 }

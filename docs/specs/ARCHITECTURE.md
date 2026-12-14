@@ -15,12 +15,13 @@ SmallDiff/
 │   ├── Prompt/                    # RefinePromptBuilder, RefineResponseParser
 │   ├── Proactive/                 # Empirical HCI pause filter & controller (macOS opt-in)
 │   ├── StateMachine/              # RefineSessionController, ServiceConfigManager
-│   └── Voice/                     # GeminiLiveTranscribeClient, CloudVoiceClient, VoiceConfigManager
+│   └── Voice/                     # VoiceDictationSession, GeminiLiveTranscribeClient, PushToTalkStateMachine, VoiceConfigManager
 ├── Sources/SmallDiffEval/         # Automated 50-case eval runner (`Evals/smalldiff_eval_v1.json`)
 ├── Tests/SmallDiffCoreTests/      # Unit, loopback TCP/WebSocket E2E, and INV-* regression tests
 ├── Apple/
 │   ├── Shared/                    # EditorialDiffView, DiffAttributedText, DesignTokens, Keychain group
-│   ├── SmallDiffMac/              # Non-sandboxed AppKit menu bar app, AX monitor, Voice HUD
+│   ├── SharedVoice/               # AppleOnDeviceDictationSession (SpeechAnalyzer / SFSpeechRecognizer for macOS + iOS)
+│   ├── SmallDiffMac/              # Non-sandboxed AppKit menu bar app, AX monitor, Push-to-Talk, Voice HUD
 │   ├── SmallDiffMacTests/         # NSTextView Undo E2E, AX stability, 21 native snapshots
 │   ├── SmallDiffiOS/              # Companion app, AVAudioEngine PCM16 live streamer, App Intents
 │   ├── SmallDiffKeyboard/         # UIInputViewController keyboard extension + Voice-First Pad
@@ -38,15 +39,15 @@ SmallDiff/
 - **Contract**: If a model returns text identical to the input, SmallDiff reports `.looksGood` faithfully.
 
 ### ADR-02: Zero-Dependency Native Swift Networking & Gemini Live WebSocket
-- **Decision**: Implement Google Gemini Live (`gemini-transcribe-live-1` over `BidiGenerateContent`) directly on Apple's `URLSessionWebSocketTask` (`URLSessionConfiguration.ephemeral`), and REST calls (`gemini-transcribe-1`, `gemini-3.8-flash`) directly on `URLSession`.
+- **Decision**: Implement Google Gemini Live (`gemini-transcribe-live-1` over `BidiGenerateContent`) directly on Apple's `URLSessionWebSocketTask` (`URLSessionConfiguration.ephemeral`), and REST calls (`gemini-3.8-flash`) directly on `URLSession`.
 - **Rationale**:
   - Official server-side Google Cloud Swift SDKs explicitly warn against embedding in consumer client apps and do not expose `gemini-transcribe-live-1` parameters (`SMART`, `source_text`, `custom_vocabulary`).
   - Zero third-party SPM dependencies keeps the iOS Keyboard Extension binary lean and safely under iOS Jetsam limits (~35–45 MB).
 - **Protocol Guarantees**:
   - Base URL resolution preserves `/v1beta/openai` without appending a duplicate `/v1`, strips `models/` prefixes on model discovery, and filters non-text models (`imagen`, `veo`, `lyria`, `aqa`).
   - Early PCM16 audio frames captured during WebSocket handshake are buffered and flushed immediately after `setupComplete` + `activityStart`.
-  - Dual-channel transcription handles `SMART` (full-turn replacement, including empty-object full deletion) vs `VERBATIM` (segment append) deterministically.
-  - Unary fallback (`gemini-transcribe-1`) always sets `"store": false` and `"background": false` for Zero Data Retention.
+  - Dual-channel transcription handles `SMART` (full-turn replacement, including empty-object full deletion) vs `VERBATIM` (segment append with double-space guard) deterministically.
+  - **Zero brittle hidden fallback**: `GeminiLiveDictationSession` never silently falls back to a separate batch HTTP endpoint; real WebSocket/auth errors surface cleanly so the user can retry or explicitly switch engines.
   - Tested against a real in-process RFC 6455 loopback server built on `NWProtocolWebSocket`.
 
 ### ADR-03: macOS Accessibility, Non-Activating Panels & Verified `⌘Z` Replacement
@@ -74,3 +75,13 @@ SmallDiff/
   - `1.0s` pause after sentence-ending punctuation (`.`, `?`, `!`); `2.2s` pause for unpunctuated sentences; `1.2s` post-deletion cooldown; `14s` silent auto-fadeout.
   - Zero keylogging — driven solely by read-only AX notifications; never mutates caret/selection while typing; excludes terminals, IDEs, password managers, code/URL strings, and Low Power Mode.
   - Dismisses in `<50ms` on any new input; clicking the chip promotes the pre-computed result into the standard Preview Popover (`showDiff == true`) in `0ms`.
+
+### ADR-06: Unified `VoiceDictationSession` Interface, Apple `SpeechAnalyzer` & Push-to-Talk
+- **Decision**: Decouple all macOS and iOS audio capture/HUD code from concrete speech engines behind one minimal `VoiceDictationSession` protocol (`start(onEvent:)` -> `feedPCM16(_:)` -> `finish(audioDurationSeconds:)` / `cancel()`).
+- **Active Engines**:
+  1. `GeminiLiveDictationSession` (`gemini-transcribe-live-1` WebSocket — exact Antigravity Voice Dictation engine, zero hidden batch fallback).
+  2. `AppleOnDeviceDictationSession` (`Apple/SharedVoice/`, shared by `SmallDiffMac` + `SmallDiffiOS` and excluded from `SmallDiffKeyboard`): uses Apple's `SpeechAnalyzer` + `SpeechTranscriber` on macOS/iOS 26+ and `SFSpeechRecognizer(requiresOnDeviceRecognition = true)` on macOS 14–25 / iOS 18–25.
+  3. `BatchCloudDictationSession` remains in `SmallDiffCore` so legacy saved configs continue to work without breaking existing implementations, and future cloud providers (e.g., OpenAI Realtime) can drop in as another `VoiceDictationSession` adapter.
+- **macOS Single-Key Push-to-Talk & Context Grounding**:
+  - `PushToTalkStateMachine` + passive `NSEvent` `.flagsChanged` / `.keyDown` monitors drive `Hold Right ⌥` (`keyCode == 61`) and `Hold Fn` (`keyCode == 63`) without blocking system keystrokes.
+  - `AXSelectionMonitor.probeVoiceContextSnippetSync()` reads only the frontmost window title and bounded ±200 chars around the caret in non-secure editable inputs; `ContextTermExtractor` strips URLs, emails, and secret prefixes locally so only technical identifiers reach `custom_vocabulary`.

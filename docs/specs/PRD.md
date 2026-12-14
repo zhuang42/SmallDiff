@@ -1,6 +1,6 @@
 # SmallDiff · Product Requirements Document (PRD)
 
-> **Version**: v0.5.1 · **Platforms**: macOS 14+ & iOS 18+  
+> **Version**: v0.5.3 · **Platforms**: macOS 14+ & iOS 18+  
 > **Scope**: Inline English refinement (`Minimal` / `Native`) + **SayKey** real-time mixed Chinese/English voice dictation & single-pass voice editing.
 
 ---
@@ -15,7 +15,7 @@ Users highlight English text inside their active editor, review a clear word-lev
 
 | Platform | Entrypoint | Primary Acceptance Environments |
 |---|---|---|
-| **macOS** (`SmallDiffMac`) | Menu bar app (`NSStatusItem`, `LSUIElement`). Highlight text → clean floating `[ Refine ]` pill near selection, or global hotkeys `⌥⇧R` (Refine / current sentence) & `⌥⇧V` (SayKey Live Voice / Voice Edit). | TextEdit (plain text), Chrome `<textarea>`, Chromium/Electron editors |
+| **macOS** (`SmallDiffMac`) | Menu bar app (`NSStatusItem`, `LSUIElement`). Highlight text → clean floating `[ Refine ]` pill near selection, or global hotkeys `⌥⇧R` (Refine / current sentence) & **SayKey Voice Dictation** (`Hold Right ⌥` / `Hold Fn` Push-to-Talk, plus `⌥⇧V` hands-free toggle). | TextEdit (plain text), Chrome `<textarea>`, Chromium/Electron editors |
 | **iOS** (`SmallDiffiOS` + `SmallDiffKeyboard`) | Companion app for live voice dictation, single-pass **Voice Edit**, Action Button / Shortcuts (`Dictate with SayKey`), and model/lexicon setup. Custom Keyboard Extension provides Voice-First Pad + in-keyboard Refine + offline English QWERTY fallback. | Apple Notes, Messages draft |
 
 - macOS first run guides Accessibility and Microphone permissions.
@@ -58,14 +58,16 @@ Users highlight English text inside their active editor, review a clear word-lev
 
 ## 4. SayKey Voice Flow (macOS + iOS)
 
-1. **Real-Time Mixed ZH+EN Dictation (`gemini-transcribe-live-1`)**
-   - Streams 16 kHz mono PCM16 audio in 100 ms chunks over WebSocket (`BidiGenerateContent`) with live interim + finalized captions and Manual VAD push-to-talk.
-   - Supports up to 1,000 zero-extra-cost Personal Lexicon terms (`custom_vocabulary`), including only terms with `allowCloud == true` plus privacy-safe identifier tokens extracted locally.
-   - Automatically falls back to Zero Data Retention unary batch transcription (`gemini-transcribe-1`, `store: false, background: false`) if WebSockets are blocked.
-2. **Single-Pass Voice Editing (`source_text`)**
-   - When text is highlighted on macOS (press `⌥⇧V`) or drafted on iOS (**Voice Edit**), passes the selected text (≤ 64 KiB) via `source_text` in `SMART` mode.
+1. **Focused Two-Engine Dictation Lineup (Unified `VoiceDictationSession` Protocol)**
+   - **Google Gemini Transcribe Live 1 (`gemini-transcribe-live-1`)** *(default — exact engine used by Antigravity Voice Dictation)*: Streams 16 kHz mono PCM16 audio in 100 ms chunks over WebSocket (`BidiGenerateContent`) with pre-open PCM buffering, live interim + finalized captions, `SMART` / `VERBATIM` mode toggle, Manual VAD push-to-talk, and zero brittle hidden fallback (surfaces real connection/auth errors transparently).
+   - **Apple On-Device (`SpeechAnalyzer` on macOS/iOS 26+, `SFSpeechRecognizer` on older OS versions)**: 100% offline, zero API key, shared across BOTH macOS and iOS through the exact same `VoiceDictationSession` interface.
+2. **macOS Single-Key Push-to-Talk & Privacy-Safe Context Grounding**
+   - Hold **`Right ⌥`** (default) or **`Fn`** to speak and release to insert at the caret with native `⌘Z` undo (`⌥⇧V` stays available for hands-free toggle); Left `⌥`, quick accidental taps, and modifier+key chords (`Right ⌥ + key`, `⌥⇧R`) never misfire.
+   - Locally extracts ONLY filenames, code identifiers, and technical acronyms from the active window title and ±200 characters around the caret (strictly skipping password fields, stripping URLs, emails, and API tokens) to enrich Gemini's zero-cost `custom_vocabulary` (up to 1,000 terms alongside `allowCloud == true` Personal Lexicon entries).
+3. **Single-Pass Voice Editing (`source_text`)**
+   - When text is highlighted on macOS or drafted on iOS (**Voice Edit**) with Gemini Live 1, passes the selected text (≤ 64 KiB) via `source_text` in `SMART` mode.
    - Spoken instructions (e.g., *"把时间改成明天下午三点半，顺便语气客气一点"*) return the complete updated text in a single pass and promote straight into SmallDiff's inline Word Diff preview (`showDiff == true`) for confirmed replacement with `⌘Z` undo.
-3. **iOS Keyboard Voice-First + App Review 4.4.1 Compliance**
+4. **iOS Keyboard Voice-First + App Review 4.4.1 Compliance**
    - Default view offers Voice-First Pad + 90-second single-use UUID draft handoff (`Insert at Cursor`) + in-keyboard Refine.
    - Always includes an offline English QWERTY fallback (`ABC`), Backspace, Return, and Globe next-keyboard switcher when **Allow Full Access** is OFF.
 
@@ -73,10 +75,10 @@ Users highlight English text inside their active editor, review a clear word-lev
 
 ## 5. Models, Credentials & Privacy
 
-- **One-Key Google AI Studio Setup**: Entering a single `GEMINI_API_KEY` in either **Voice Settings** or **Model Settings** powers Gemini Live streaming (`gemini-transcribe-live-1`), ZDR fallback (`gemini-transcribe-1`), and English Refine (`gemini-3.8-flash` via `https://generativelanguage.googleapis.com/v1beta/openai`), with strict same-vendor matching so keys never leak across vendors.
+- **One-Key Google AI Studio Setup**: Entering a single `GEMINI_API_KEY` in either **Voice Settings** or **Model Settings** powers Gemini Live streaming (`gemini-transcribe-live-1`) and English Refine (`gemini-3.8-flash` via `https://generativelanguage.googleapis.com/v1beta/openai`), with strict same-vendor matching so keys never leak across vendors.
 - **Additional Providers**:
-  - macOS: Apple Intelligence On-Device (macOS 26+), local Ollama (`127.0.0.1:11434`), OpenAI-compatible endpoints.
-  - iOS: Google Gemini, OpenAI-compatible endpoints, LAN Ollama on Mac, offline Apple Speech fallback.
+  - macOS: Apple Intelligence On-Device (macOS 26+), Apple SpeechAnalyzer / Speech (offline voice), local Ollama (`127.0.0.1:11434`), OpenAI-compatible endpoints.
+  - iOS: Google Gemini Live 1, Apple SpeechAnalyzer / Speech (offline voice), OpenAI-compatible Refine endpoints, LAN Ollama on Mac.
 - **Security & Privacy Guarantees**:
   - API keys stored exclusively in system Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
   - First-time outbound transmission to any non-local host requires explicit user consent showing the destination host.

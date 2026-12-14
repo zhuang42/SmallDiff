@@ -310,6 +310,8 @@ final class FloatingPanelController {
     private var capturedSnapshot: MacSelectionSnapshot?
     private var capturedVoiceSnapshot: MacSelectionSnapshot?
     private var capturedVoicePID: pid_t?
+    private var capturedVoiceContextSnippet: String?
+    private var voiceTriggeredByHold: Bool = false
     private var activePopoverAnchorSession: PopoverAnchorSession?
     private var lastPillAnchorRect: CGRect?
 
@@ -442,8 +444,38 @@ final class FloatingPanelController {
             return
         }
 
+        startVoiceCapture(isPushToTalk: false)
+    }
+
+    /// Invoked when the user holds Right Option (`Right ⌥`) or `Fn` past the arm delay.
+    func triggerVoicePushToTalkStart() {
+        guard let voiceRecorder, !voiceRecorder.hudState.isVisible else { return }
+        startVoiceCapture(isPushToTalk: true)
+    }
+
+    /// Invoked when the user releases their held Push-to-Talk key.
+    func triggerVoicePushToTalkFinish(tooShort: Bool) {
+        guard let voiceRecorder, voiceTriggeredByHold else { return }
+        if tooShort || !voiceRecorder.hudState.isListening {
+            // Silently discard accidental brief holds without flashing an error popover.
+            cancelVoiceTurn()
+            return
+        }
+        finishVoiceTurn()
+    }
+
+    func cancelVoiceTurnFromPushToTalk() {
+        guard voiceTriggeredByHold else { return }
+        cancelVoiceTurn()
+    }
+
+    private func startVoiceCapture(isPushToTalk: Bool) {
+        guard let voiceRecorder else { return }
+
         if IsSecureEventInputEnabled() {
-            showToast("Voice dictation is disabled inside password fields.")
+            if !isPushToTalk {
+                showToast("Voice dictation is disabled inside password fields.")
+            }
             return
         }
 
@@ -456,18 +488,28 @@ final class FloatingPanelController {
         hidePill()
         hideToast()
 
+        voiceTriggeredByHold = isPushToTalk
+        let windowContext = monitor.probeVoiceContextSnippetSync()
         let probe = monitor.probeCurrentSelectionSync()
         if case .found(let snapshot) = probe {
             capturedVoiceSnapshot = snapshot
             capturedVoicePID = snapshot.pid
+            let combinedContext = [snapshot.selectedText, windowContext]
+                .compactMap { $0 }
+                .joined(separator: "\n")
+            capturedVoiceContextSnippet = combinedContext
             voiceRecorder.requestConsentOrStart(
                 sourceText: snapshot.selectedText,
-                contextSnippet: snapshot.selectedText
+                contextSnippet: combinedContext
             )
         } else {
             capturedVoiceSnapshot = nil
             capturedVoicePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            voiceRecorder.requestConsentOrStart(sourceText: nil)
+            capturedVoiceContextSnippet = windowContext
+            voiceRecorder.requestConsentOrStart(
+                sourceText: nil,
+                contextSnippet: windowContext
+            )
         }
     }
 
@@ -907,9 +949,10 @@ final class FloatingPanelController {
 
     private func retryVoiceTurn() {
         guard let voiceRecorder else { return }
+        voiceTriggeredByHold = false
         voiceRecorder.startRecording(
             sourceText: capturedVoiceSnapshot?.selectedText,
-            contextSnippet: capturedVoiceSnapshot?.selectedText
+            contextSnippet: capturedVoiceContextSnippet ?? capturedVoiceSnapshot?.selectedText
         )
     }
 
@@ -917,6 +960,8 @@ final class FloatingPanelController {
         voiceRecorder?.cancel()
         capturedVoiceSnapshot = nil
         capturedVoicePID = nil
+        capturedVoiceContextSnippet = nil
+        voiceTriggeredByHold = false
         hideVoiceHUD()
     }
 
@@ -925,6 +970,7 @@ final class FloatingPanelController {
         let voiceSnapshot = capturedVoiceSnapshot
         let voicePID = capturedVoicePID
         let voiceAnchorBounds = voiceSnapshot?.selectionBoundsAppKit ?? lastPillAnchorRect
+        voiceTriggeredByHold = false
 
         Task { @MainActor [weak self] in
             let result = await voiceRecorder.stopAndFinalize()
@@ -933,6 +979,7 @@ final class FloatingPanelController {
             case .success(let transcription):
                 self.capturedVoiceSnapshot = nil
                 self.capturedVoicePID = nil
+                self.capturedVoiceContextSnippet = nil
                 self.hideVoiceHUD()
 
                 if let voiceSnapshot {
@@ -1001,10 +1048,12 @@ final class FloatingPanelController {
 
     private func showOrUpdateVoiceHUD(state: MacVoiceHUDState, near selectionBounds: CGRect?) {
         let cfg = voiceConfigManager?.activeConfig ?? .macOSDefault
+        let holdKeyLabel = voiceTriggeredByHold ? cfg.triggerMode.shortKeyLabel : nil
         let rootView = VoiceHUDView(
             state: state,
             engineBadge: cfg.engine.shortBadge,
             modeLabel: cfg.transcriptionMode.displayName,
+            pushToTalkKeyLabel: holdKeyLabel,
             onFinish: { [weak self] in self?.finishVoiceTurn() },
             onCancel: { [weak self] in self?.cancelVoiceTurn() },
             onApproveConsent: { [weak self] in self?.approveVoiceConsent() },

@@ -232,4 +232,209 @@ final class RegressionInvariantTests: XCTestCase {
             XCTFail("Expected .refined outcome, got \(fixed)")
         }
     }
+
+    /// INV-15: Single-key Push-to-Talk (`Hold Right ⌥` / `Hold Fn`) never misfires on Left Option,
+    /// quick accidental taps, or modifier+key chords, and `ContextTermExtractor` extracts code identifiers
+    /// while strictly blocking URLs, emails, and credential tokens from `custom_vocabulary`.
+    func testINV15_PushToTalkStateMachineAndPrivacySafeContextExtractor() throws {
+        var machine = PushToTalkStateMachine(mode: .holdRightOption, armDelaySeconds: 0.16, minimumActiveSeconds: 0.25)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        // 1. Left Option (keyCode 58) NEVER arms when Hold Right Option is active.
+        XCTAssertEqual(
+            machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.leftOptionKeyCode, modifiers: [.option], now: t0),
+            .none
+        )
+
+        // 2. Right Option + Shift combo NEVER arms.
+        XCTAssertEqual(
+            machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.rightOptionKeyCode, modifiers: [.option, .shift], now: t0),
+            .none
+        )
+
+        // 3. Quick accidental Right Option tap (< armDelaySeconds) disarms without starting.
+        let quickAction = machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.rightOptionKeyCode, modifiers: [.option], now: t0)
+        guard case .scheduleArm(let quickToken, _) = quickAction else {
+            return XCTFail("Expected .scheduleArm on Right Option press, got \(quickAction)")
+        }
+        XCTAssertEqual(
+            machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.rightOptionKeyCode, modifiers: [], now: t0.addingTimeInterval(0.05)),
+            .cancelArm
+        )
+        XCTAssertEqual(machine.handleArmTimerFired(token: quickToken, now: t0.addingTimeInterval(0.20)), .none)
+
+        // 4. Right Option + letter chord disarms immediately on keyDown.
+        guard case .scheduleArm(let chordToken, _) = machine.handleFlagsChanged(
+            keyCode: PushToTalkStateMachine.rightOptionKeyCode,
+            modifiers: [.option],
+            now: t0.addingTimeInterval(1.0)
+        ) else {
+            return XCTFail("Expected .scheduleArm before chord test")
+        }
+        XCTAssertEqual(machine.handleKeyDown(keyCode: 8), .cancelArm) // e.g. Right ⌥ + C
+        XCTAssertEqual(machine.handleArmTimerFired(token: chordToken, now: t0.addingTimeInterval(1.2)), .none)
+
+        // 5. Deliberate hold arms -> starts -> releases with tooShort == false after >= 0.25s.
+        guard case .scheduleArm(let holdToken, _) = machine.handleFlagsChanged(
+            keyCode: PushToTalkStateMachine.rightOptionKeyCode,
+            modifiers: [.option],
+            now: t0.addingTimeInterval(2.0)
+        ) else {
+            return XCTFail("Expected .scheduleArm for deliberate hold")
+        }
+        XCTAssertEqual(machine.handleArmTimerFired(token: holdToken, now: t0.addingTimeInterval(2.16)), .startDictation)
+        XCTAssertEqual(
+            machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.rightOptionKeyCode, modifiers: [], now: t0.addingTimeInterval(3.0)),
+            .finishDictation(tooShort: false)
+        )
+
+        // 6. Very brief active hold (< 0.25s) marks tooShort == true so UI discards silently.
+        guard case .scheduleArm(let shortToken, _) = machine.handleFlagsChanged(
+            keyCode: PushToTalkStateMachine.rightOptionKeyCode,
+            modifiers: [.option],
+            now: t0.addingTimeInterval(4.0)
+        ) else {
+            return XCTFail("Expected .scheduleArm for short hold")
+        }
+        XCTAssertEqual(machine.handleArmTimerFired(token: shortToken, now: t0.addingTimeInterval(4.16)), .startDictation)
+        XCTAssertEqual(
+            machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.rightOptionKeyCode, modifiers: [], now: t0.addingTimeInterval(4.25)),
+            .finishDictation(tooShort: true)
+        )
+
+        // 7. Hold Fn mode + Esc cancellation while active.
+        XCTAssertEqual(machine.setMode(.holdFn), .none)
+        guard case .scheduleArm(let fnToken, _) = machine.handleFlagsChanged(
+            keyCode: PushToTalkStateMachine.functionKeyCode,
+            modifiers: [.function],
+            now: t0.addingTimeInterval(5.0)
+        ) else {
+            return XCTFail("Expected .scheduleArm for Hold Fn")
+        }
+        XCTAssertEqual(machine.handleArmTimerFired(token: fnToken, now: t0.addingTimeInterval(5.16)), .startDictation)
+        XCTAssertEqual(machine.handleKeyDown(keyCode: PushToTalkStateMachine.escapeKeyCode), .cancelDictation)
+
+        // 8. Toggle-only mode ignores modifier holds completely.
+        XCTAssertEqual(machine.setMode(.toggleShortcutOnly), .none)
+        XCTAssertEqual(
+            machine.handleFlagsChanged(keyCode: PushToTalkStateMachine.rightOptionKeyCode, modifiers: [.option], now: t0.addingTimeInterval(6.0)),
+            .none
+        )
+
+        // 9. Privacy-safe ContextTermExtractor harvests filenames/identifiers and strictly drops emails, URLs, and secrets.
+        let sampleContext = """
+        Xcode — GeminiLiveTranscribeClient.swift Info.plist retry_count SmallDiffCore HUD
+        Contact alice@example.com or visit https://internal.example.com/secret/deploy_key
+        Tokens: AIzaDemo123456 sk-demo12345 ghp_demo12345 0123456789abcdef0123456789abcdef
+        """
+        let extracted = ContextTermExtractor.extractTerms(from: sampleContext)
+        XCTAssertTrue(extracted.contains("GeminiLiveTranscribeClient.swift"))
+        XCTAssertTrue(extracted.contains("Info.plist"))
+        XCTAssertTrue(extracted.contains("retry_count"))
+        XCTAssertTrue(extracted.contains("SmallDiffCore"))
+        XCTAssertTrue(extracted.contains("HUD"))
+        XCTAssertFalse(extracted.contains(where: { $0.lowercased().contains("alice") || $0.contains("@") }))
+        XCTAssertFalse(extracted.contains(where: { $0.lowercased().contains("example.com") || $0.contains("deploy_key") }))
+        XCTAssertFalse(extracted.contains(where: { $0.hasPrefix("AIza") || $0.hasPrefix("sk-") || $0.hasPrefix("ghp_") }))
+        XCTAssertFalse(extracted.contains("0123456789abcdef0123456789abcdef"))
+    }
+
+    /// INV-16: Unified `VoiceDictationSession` protocol supports clean switching between Google Gemini Live 1
+    /// and Apple On-Device without brittle hidden cross-engine fallbacks, preserves backwards-compatible decoding,
+    /// and exposes the focused 2-engine preset list (`[.geminiLive1, .appleOnDeviceOffline]`).
+    func testINV16_UnifiedVoiceDictationSessionZeroHiddenFallbackAndFocusedPresets() async throws {
+        // 1. Focused presets contain exactly Google Gemini Live 1 + Apple On-Device.
+        XCTAssertEqual(VoiceServicePreset.focusedPresets, [.geminiLive1, .appleOnDeviceOffline])
+
+        // 2. Backwards-compatible VoiceServiceConfig decoding defaults missing `triggerMode` to `.holdRightOption`.
+        let legacyJSON = """
+        {
+          "engine": "geminiLive",
+          "baseURLString": "https://generativelanguage.googleapis.com",
+          "modelName": "gemini-transcribe-live-1",
+          "transcriptionMode": "smart",
+          "simplifiedChinesePreferred": true,
+          "reuseRefineAPIKey": true,
+          "autoShareToKeyboard": false,
+          "timeoutSeconds": 25,
+          "lexicon": []
+        }
+        """
+        let decoded = try JSONDecoder().decode(VoiceServiceConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.triggerMode, .holdRightOption)
+
+        // 3. PCM16 little-endian codec round-trip is bit-exact.
+        let samples: [Int16] = [-32768, -1234, 0, 1234, 32767]
+        let encoded = VoicePCM16Codec.encodeLittleEndian(samples)
+        XCTAssertEqual(encoded.count, samples.count * 2)
+        XCTAssertEqual(VoicePCM16Codec.decodeLittleEndian(encoded), samples)
+
+        // 4. Provider routes `.geminiLive` cleanly and surfaces real errors directly (ZERO hidden batch fallback).
+        final class TrackingBatchClient: VoiceTranscriptionClient, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _transcribeCalls = 0
+            var transcribeCalls: Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return _transcribeCalls
+            }
+            private func incrementCalls() {
+                lock.lock()
+                _transcribeCalls += 1
+                lock.unlock()
+            }
+            func transcribe(
+                audioWAVData: Data,
+                audioDurationSeconds: Double,
+                config: VoiceServiceConfig,
+                apiKey: String?,
+                sourceText: String?,
+                contextTerms: [String]
+            ) async throws -> VoiceTranscriptionResult {
+                incrementCalls()
+                return VoiceTranscriptionResult(text: "should-never-fallback", providerLabel: "Batch", audioDurationSeconds: audioDurationSeconds)
+            }
+            func testVoiceConnection(config: VoiceServiceConfig, apiKey: String?) async throws -> ConnectionTestResult {
+                ConnectionTestResult(endpointDescription: config.displayDestination, modelName: config.modelName, locality: .loopback, detail: "OK")
+            }
+        }
+
+        final class MockAppleSession: VoiceDictationSession, @unchecked Sendable {
+            func start(onEvent: @escaping @Sendable (VoiceStreamEvent) -> Void) async throws {
+                onEvent(.connected)
+                onEvent(.interim("测试"))
+            }
+            func feedPCM16(_ pcmData: Data) async {}
+            func finish(audioDurationSeconds: Double) async throws -> VoiceTranscriptionResult {
+                VoiceTranscriptionResult(text: "Apple On-Device OK", providerLabel: "Apple On-Device", audioDurationSeconds: audioDurationSeconds)
+            }
+            func cancel() async {}
+        }
+
+        let batchSpy = TrackingBatchClient()
+        let provider = DefaultVoiceDictationProvider(
+            cloudClient: batchSpy,
+            onDeviceSessionFactory: { _ in MockAppleSession() }
+        )
+
+        // Switching to Apple On-Device goes cleanly through the exact same VoiceDictationSession protocol.
+        let appleConfig = VoiceServicePreset.appleOnDeviceOffline.config(preserving: .macOSDefault)
+        let appleSession = try provider.makeSession(request: VoiceDictationRequest(config: appleConfig, locale: "zh-CN"))
+        try await appleSession.start { _ in }
+        await appleSession.feedPCM16(encoded)
+        let appleResult = try await appleSession.finish(audioDurationSeconds: 1.0)
+        XCTAssertEqual(appleResult.text, "Apple On-Device OK")
+
+        // Gemini Live missing key fails transparently without EVER invoking the batch fallback client!
+        let liveSession = try provider.makeSession(request: VoiceDictationRequest(config: .macOSDefault, apiKey: nil))
+        do {
+            try await liveSession.start { _ in }
+            XCTFail("Expected missingAPIKey from GeminiLiveDictationSession")
+        } catch let error as VoiceError {
+            guard case .missingAPIKey = error else {
+                return XCTFail("Expected .missingAPIKey, got \(error)")
+            }
+        }
+        XCTAssertEqual(batchSpy.transcribeCalls, 0, "INV-16 VIOLATION: Gemini Live must NEVER silently fall back to batch HTTP")
+    }
 }

@@ -2,8 +2,9 @@ import SwiftUI
 import SmallDiffCore
 
 /// macOS SayKey Voice & Personal Lexicon settings panel inside Control Center.
-/// Highlights Google Gemini Live 1 (real-time streaming + single-pass voice editing)
-/// with automatic single-key sharing with Google Gemini 3.8 Flash Refine.
+/// Focused 2-engine lineup matching Antigravity Voice Dictation:
+/// 1. Google Gemini Transcribe Live 1 (real-time ZH+EN streaming + single-pass voice editing)
+/// 2. Apple On-Device (macOS 26+ SpeechAnalyzer / SFSpeechRecognizer — 100% offline, zero API key)
 struct MacVoiceSettingsView: View {
     let voiceConfigManager: VoiceConfigManager
     let refineConfigManager: ServiceConfigManager
@@ -13,6 +14,7 @@ struct MacVoiceSettingsView: View {
     @State private var baseURLString: String
     @State private var modelName: String
     @State private var transcriptionMode: VoiceTranscriptionMode
+    @State private var triggerMode: VoiceTriggerMode
     @State private var simplifiedChinesePreferred: Bool
     @State private var reuseRefineAPIKey: Bool
     @State private var dedicatedAPIKey: String
@@ -23,9 +25,7 @@ struct MacVoiceSettingsView: View {
     @State private var statusMessage: String?
     @State private var isError = false
 
-    private static let macPresets: [VoiceServicePreset] = [
-        .geminiLive1, .geminiTranscribe1, .openAIGPTTranscribe, .groqWhisper
-    ]
+    private static let macPresets: [VoiceServicePreset] = VoiceServicePreset.focusedPresets
 
     init(
         voiceConfigManager: VoiceConfigManager,
@@ -41,6 +41,7 @@ struct MacVoiceSettingsView: View {
         _baseURLString = State(initialValue: active.baseURLString)
         _modelName = State(initialValue: active.modelName)
         _transcriptionMode = State(initialValue: active.transcriptionMode)
+        _triggerMode = State(initialValue: active.triggerMode)
         _simplifiedChinesePreferred = State(initialValue: active.simplifiedChinesePreferred)
         _reuseRefineAPIKey = State(initialValue: active.reuseRefineAPIKey)
         _dedicatedAPIKey = State(initialValue: voiceConfigManager.readDedicatedVoiceAPIKey() ?? "")
@@ -50,7 +51,7 @@ struct MacVoiceSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 8) {
                     presetPickerCard
                     connectionCard
                     qualityCard
@@ -66,7 +67,7 @@ struct MacVoiceSettingsView: View {
                                 .foregroundStyle(isError ? Color.red : Color.primary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(10)
+                        .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             (isError ? Color.red : Color.green).opacity(0.08),
@@ -75,7 +76,7 @@ struct MacVoiceSettingsView: View {
                     }
                 }
                 .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
-                .padding(.vertical, 12)
+                .padding(.vertical, 10)
             }
 
             Divider()
@@ -98,27 +99,27 @@ struct MacVoiceSettingsView: View {
                             Text("Testing…")
                         }
                     } else {
-                        Text("Test & Save")
+                        Text(engine.requiresNetwork ? "Test & Save" : "Save On-Device")
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isTesting)
             }
             .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
             .background(.bar)
         }
     }
 
-    // MARK: - Presets
+    // MARK: - Presets (Focused 2-Engine Lineup)
 
     private var presetPickerCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("SayKey Voice Engine")
                     .font(.headline)
                 Spacer()
-                Text("⌥ ⇧ V")
+                Text(triggerMode.shortKeyLabel)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 7)
@@ -132,25 +133,28 @@ struct MacVoiceSettingsView: View {
                     Button {
                         applyPreset(preset)
                     } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 4) {
+                        HStack(spacing: 8) {
+                            Image(systemName: preset == .geminiLive1 ? "waveform.circle.fill" : "cpu")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(presetTitle(preset))
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                Spacer(minLength: 2)
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(Color.accentColor)
-                                }
+                                Text(presetSubtitle(preset))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            Text(presetSubtitle(preset))
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color.accentColor)
+                            }
                         }
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
@@ -169,94 +173,144 @@ struct MacVoiceSettingsView: View {
             Text(engine.subtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 
     // MARK: - Connection & Single API Key
 
+    @ViewBuilder
     private var connectionCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("API Base URL")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("https://generativelanguage.googleapis.com", text: $baseURLString)
-                        .textFieldStyle(.roundedBorder)
+        if engine.requiresNetwork {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text("API Base URL")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("https://generativelanguage.googleapis.com", text: $baseURLString)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text("Speech Model")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("gemini-transcribe-live-1", text: $modelName)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 190)
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Speech Model")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("gemini-transcribe-live-1", text: $modelName)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 190)
+                VStack(alignment: .leading, spacing: 3.5) {
+                    HStack {
+                        Text(engine.keyLabel)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Toggle("Share with Model Settings", isOn: $reuseRefineAPIKey)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+                    }
+
+                    SecureField(
+                        engine.isGoogleGemini
+                            ? "Paste Gemini API Key (AIza…) — shared with Gemini 3.8 Flash"
+                            : "Paste API Key (stored in Keychain)",
+                        text: $dedicatedAPIKey
+                    )
+                    .textFieldStyle(.roundedBorder)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(engine.keyLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Toggle("Share with Model Settings", isOn: $reuseRefineAPIKey)
-                        .toggleStyle(.checkbox)
-                        .font(.caption)
-                }
-
-                SecureField(
-                    engine.isGoogleGemini
-                        ? "Paste Gemini API Key (AIza…) — shared with Gemini 3.8 Flash"
-                        : "Paste API Key (stored in Keychain)",
-                    text: $dedicatedAPIKey
-                )
-                .textFieldStyle(.roundedBorder)
+            .padding(9)
+            .background(
+                Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.green)
+                Text("100% offline via Apple SpeechAnalyzer / Speech. Audio never leaves your Mac; no API key required.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Color.green.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                    .strokeBorder(Color.green.opacity(0.22), lineWidth: 1)
+            )
         }
-        .padding(10)
-        .background(
-            Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
     }
 
-    // MARK: - Quality & ZH+EN
+    // MARK: - Shortcut, Mode & Language
 
     private var qualityCard: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 6) {
             HStack {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("Transcription Mode")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Dictation Shortcut")
                         .font(.subheadline.weight(.medium))
-                    Text(transcriptionMode.shortDescription)
+                    Text(triggerMode.shortDescription)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer()
-                Picker("", selection: $transcriptionMode) {
-                    ForEach(VoiceTranscriptionMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                Picker("", selection: $triggerMode) {
+                    ForEach(VoiceTriggerMode.allCases) { mode in
+                        Text(mode.shortKeyLabel).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 152)
+                .frame(width: 194)
+            }
+
+            if engine.supportsSmartMode {
+                Divider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Transcription Mode")
+                            .font(.subheadline.weight(.medium))
+                        Text(transcriptionMode.shortDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Picker("", selection: $transcriptionMode) {
+                        ForEach(VoiceTranscriptionMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 152)
+                }
             }
 
             Divider()
 
             HStack {
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Simplified Chinese (简体中文)")
                         .font(.subheadline.weight(.medium))
-                    Text("Preserves intra-sentence ZH+EN mixing, code identifiers, and acronyms.")
+                    Text(engine.requiresNetwork
+                         ? "Preserves intra-sentence ZH+EN mixing, code identifiers, and acronyms."
+                         : "Selects Mandarin (zh-CN) when ON or English (en-US) when OFF for Apple Speech.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -267,7 +321,7 @@ struct MacVoiceSettingsView: View {
                     .labelsHidden()
             }
         }
-        .padding(10)
+        .padding(9)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -278,17 +332,18 @@ struct MacVoiceSettingsView: View {
         )
     }
 
-    // MARK: - Personal Lexicon (Zero-Cost customVocabulary)
+    // MARK: - Personal Lexicon (Zero-Cost customVocabulary + Automatic Context Grounding)
 
     private var lexiconCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6.5) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Personal Lexicon (Custom Vocabulary)")
                         .font(.subheadline.weight(.semibold))
-                    Text("Up to 1,000 names, projects, and code terms at zero extra Gemini token cost.")
+                    Text("Up to 1,000 terms at zero extra Gemini token cost · auto-enriched from active window identifiers.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 if lexicon.isEmpty {
@@ -312,7 +367,7 @@ struct MacVoiceSettingsView: View {
             }
 
             if !lexicon.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6)], alignment: .leading, spacing: 6) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6)], alignment: .leading, spacing: 5) {
                     ForEach(lexicon) { entry in
                         HStack(spacing: 5) {
                             Image(systemName: entry.allowCloud ? "cloud.fill" : "lock.fill")
@@ -334,13 +389,13 @@ struct MacVoiceSettingsView: View {
                             .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 4.5)
+                        .padding(.vertical, 4)
                         .background(Color.primary.opacity(0.06), in: Capsule())
                     }
                 }
             }
         }
-        .padding(11)
+        .padding(9)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -365,21 +420,21 @@ struct MacVoiceSettingsView: View {
 
     private func presetTitle(_ preset: VoiceServicePreset) -> String {
         switch preset {
-        case .geminiLive1: return "Gemini Live 1"
+        case .geminiLive1: return "Google Gemini Live 1"
         case .geminiTranscribe1: return "Gemini 1 Batch"
         case .openAIGPTTranscribe: return "OpenAI GPT"
         case .groqWhisper: return "Groq Whisper"
-        case .appleOnDeviceOffline: return "On-Device"
+        case .appleOnDeviceOffline: return "Apple On-Device"
         }
     }
 
     private func presetSubtitle(_ preset: VoiceServicePreset) -> String {
         switch preset {
-        case .geminiLive1: return "Live • Voice Edit"
-        case .geminiTranscribe1: return "ZDR • Batch"
+        case .geminiLive1: return "Real-time ZH+EN · Voice Edit"
+        case .geminiTranscribe1: return "ZDR · Batch"
         case .openAIGPTTranscribe: return "ZH+EN Mix"
         case .groqWhisper: return "Ultra Fast"
-        case .appleOnDeviceOffline: return "Offline"
+        case .appleOnDeviceOffline: return "SpeechAnalyzer · 100% Offline"
         }
     }
 
@@ -403,7 +458,8 @@ struct MacVoiceSettingsView: View {
             reuseRefineAPIKey: reuseRefineAPIKey,
             autoShareToKeyboard: false,
             timeoutSeconds: 25,
-            lexicon: lexicon
+            lexicon: lexicon,
+            triggerMode: triggerMode
         )
     }
 

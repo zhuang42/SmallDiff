@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.5.2</string>
+    <string>0.5.3</string>
     <key>CFBundleVersion</key>
-    <string>11</string>
+    <string>12</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -28,6 +28,8 @@
     <string>Copyright © 2026 SmallDiff</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>SmallDiff uses the microphone only while you actively trigger SayKey voice dictation or voice editing. Audio is never saved to disk.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>SmallDiff optionally uses Apple Speech on your Mac for 100% offline on-device dictation when Apple On-Device mode is selected.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>SmallDiff connects to your configured Ollama server on the local network when you click Refine.</string>
     <key>NSAppTransportSecurity</key>

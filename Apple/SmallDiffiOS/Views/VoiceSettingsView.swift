@@ -39,27 +39,28 @@ struct VoiceSettingsView: View {
     var body: some View {
         Form {
             Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(VoiceServicePreset.allCases) { preset in
-                            Button(presetChipTitle(preset)) {
-                                applyPreset(preset)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                HStack(spacing: 8) {
+                    ForEach(VoiceServicePreset.focusedPresets) { preset in
+                        let isSelected = (preset == .geminiLive1 && engine == .geminiLive)
+                            || (preset == .appleOnDeviceOffline && engine == .appleOnDevice)
+                        Button(presetChipTitle(preset)) {
+                            applyPreset(preset)
                         }
+                        .buttonStyle(.bordered)
+                        .tint(isSelected ? .accentColor : .secondary)
+                        .controlSize(.small)
                     }
-                    .padding(.vertical, 2)
                 }
+                .padding(.vertical, 2)
             } header: {
                 Text("Quick Presets")
             } footer: {
-                Text("Google Gemini Live 1 streams real-time mixed ZH+EN captions, up to 1,000 zero-cost custom terms, and single-pass voice editing with one Google AI Studio API key.")
+                Text("Google Gemini Live 1 streams real-time mixed ZH+EN captions, up to 1,000 zero-cost custom terms, and single-pass voice editing. Apple On-Device runs 100% offline via SpeechAnalyzer / Speech.")
             }
 
-            Section("Cloud Speech Engine") {
+            Section("Speech Engine") {
                 Picker("Engine", selection: $engine) {
-                    ForEach(VoiceEngineKind.allCases) { kind in
+                    ForEach(availableEngines) { kind in
                         Text(kind.displayName).tag(kind)
                     }
                 }
@@ -221,13 +222,21 @@ struct VoiceSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private var availableEngines: [VoiceEngineKind] {
+        var engines: [VoiceEngineKind] = [.geminiLive, .appleOnDevice]
+        if !engines.contains(engine) {
+            engines.append(engine)
+        }
+        return engines
+    }
+
     private func presetChipTitle(_ preset: VoiceServicePreset) -> String {
         switch preset {
-        case .geminiLive1: return "Gemini Live"
+        case .geminiLive1: return "Gemini Live 1"
         case .geminiTranscribe1: return "Gemini 1"
         case .openAIGPTTranscribe: return "OpenAI GPT"
         case .groqWhisper: return "Groq"
-        case .appleOnDeviceOffline: return "On-Device"
+        case .appleOnDeviceOffline: return "Apple On-Device"
         }
     }
 

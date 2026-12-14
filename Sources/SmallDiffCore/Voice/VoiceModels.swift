@@ -51,7 +51,7 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
         case .openAICompatibleASR:
             return "Groq Whisper, local whisper.cpp, or custom /audio/transcriptions"
         case .appleOnDevice:
-            return "100% offline Apple Speech · single language per turn"
+            return "100% offline Apple SpeechAnalyzer / Speech · zero API key"
         }
     }
 
@@ -149,12 +149,60 @@ public struct VoiceLexiconEntry: Identifiable, Codable, Equatable, Sendable {
     ]
 }
 
+public enum VoiceTriggerMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case holdRightOption
+    case holdFn
+    case toggleShortcutOnly
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .holdRightOption:
+            return "Hold Right ⌥"
+        case .holdFn:
+            return "Hold Fn (🌐)"
+        case .toggleShortcutOnly:
+            return "⌥⇧V Only"
+        }
+    }
+
+    public var shortKeyLabel: String {
+        switch self {
+        case .holdRightOption:
+            return "Right ⌥"
+        case .holdFn:
+            return "Fn"
+        case .toggleShortcutOnly:
+            return "⌥ ⇧ V"
+        }
+    }
+
+    public var shortDescription: String {
+        switch self {
+        case .holdRightOption:
+            return "Hold Right Option to dictate, release to insert (⌥⇧V also toggles)."
+        case .holdFn:
+            return "Hold Fn / Globe key to dictate, release to insert (⌥⇧V also toggles)."
+        case .toggleShortcutOnly:
+            return "Press ⌥⇧V to start and ↩ or ⌥⇧V to insert."
+        }
+    }
+}
+
 public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
     case geminiLive1
     case geminiTranscribe1
     case openAIGPTTranscribe
     case groqWhisper
     case appleOnDeviceOffline
+
+    /// Focused active SayKey dictation engines shown in macOS & iOS Settings:
+    /// Google Gemini Transcribe Live 1 (exact Antigravity Voice Dictation engine) + Apple On-Device.
+    public static let focusedPresets: [VoiceServicePreset] = [
+        .geminiLive1,
+        .appleOnDeviceOffline
+    ]
 
     public var id: String { rawValue }
 
@@ -185,7 +233,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 reuseRefineAPIKey: true,
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon
+                lexicon: existing.lexicon,
+                triggerMode: existing.triggerMode
             )
         case .geminiTranscribe1:
             return VoiceServiceConfig(
@@ -197,7 +246,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 reuseRefineAPIKey: true,
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon
+                lexicon: existing.lexicon,
+                triggerMode: existing.triggerMode
             )
         case .openAIGPTTranscribe:
             return VoiceServiceConfig(
@@ -209,7 +259,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 reuseRefineAPIKey: true,
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon
+                lexicon: existing.lexicon,
+                triggerMode: existing.triggerMode
             )
         case .groqWhisper:
             return VoiceServiceConfig(
@@ -221,7 +272,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 reuseRefineAPIKey: false,
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon
+                lexicon: existing.lexicon,
+                triggerMode: existing.triggerMode
             )
         case .appleOnDeviceOffline:
             return VoiceServiceConfig(
@@ -233,7 +285,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 reuseRefineAPIKey: false,
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon
+                lexicon: existing.lexicon,
+                triggerMode: existing.triggerMode
             )
         }
     }
@@ -249,6 +302,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     public var autoShareToKeyboard: Bool
     public var timeoutSeconds: TimeInterval
     public var lexicon: [VoiceLexiconEntry]
+    public var triggerMode: VoiceTriggerMode
 
     public init(
         engine: VoiceEngineKind = .geminiLive,
@@ -259,7 +313,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         reuseRefineAPIKey: Bool = true,
         autoShareToKeyboard: Bool = true,
         timeoutSeconds: TimeInterval = 25,
-        lexicon: [VoiceLexiconEntry] = []
+        lexicon: [VoiceLexiconEntry] = [],
+        triggerMode: VoiceTriggerMode = .holdRightOption
     ) {
         self.engine = engine
         self.baseURLString = baseURLString
@@ -270,6 +325,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         self.autoShareToKeyboard = autoShareToKeyboard
         self.timeoutSeconds = timeoutSeconds
         self.lexicon = lexicon
+        self.triggerMode = triggerMode
     }
 
     public static let iOSDefault = VoiceServiceConfig(
@@ -281,7 +337,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         reuseRefineAPIKey: true,
         autoShareToKeyboard: true,
         timeoutSeconds: 25,
-        lexicon: []
+        lexicon: [],
+        triggerMode: .toggleShortcutOnly
     )
 
     public static let macOSDefault = VoiceServiceConfig(
@@ -293,7 +350,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         reuseRefineAPIKey: true,
         autoShareToKeyboard: false,
         timeoutSeconds: 25,
-        lexicon: []
+        lexicon: [],
+        triggerMode: .holdRightOption
     )
 
     private enum CodingKeys: String, CodingKey {
@@ -306,6 +364,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         case autoShareToKeyboard
         case timeoutSeconds
         case lexicon
+        case triggerMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -319,6 +378,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         self.autoShareToKeyboard = try container.decodeIfPresent(Bool.self, forKey: .autoShareToKeyboard) ?? true
         self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 25
         self.lexicon = try container.decodeIfPresent([VoiceLexiconEntry].self, forKey: .lexicon) ?? []
+        self.triggerMode = try container.decodeIfPresent(VoiceTriggerMode.self, forKey: .triggerMode) ?? .holdRightOption
     }
 
     public var normalizedBaseURL: URL? {
@@ -426,39 +486,67 @@ public enum VoiceStreamEvent: Equatable, Sendable {
 }
 
 /// Privacy-safe local extractor for code identifiers, proper nouns, and technical acronyms
-/// to inject into Gemini's zero-cost `custom_vocabulary` list without ever transmitting surrounding prose.
+/// to inject into Gemini's zero-cost `custom_vocabulary` list without ever transmitting surrounding prose,
+/// URLs, email addresses, or credential tokens.
 public enum ContextTermExtractor {
     private static let ignoredAcronyms: Set<String> = [
         "THE", "AND", "FOR", "NOT", "BUT", "YOU", "ARE", "THIS", "THAT", "WITH", "FROM", "HAVE", "ALL", "ONE"
     ]
 
+    private static let secretPrefixes: [String] = [
+        "aiza", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "xox", "eyj", "akia", "ya29."
+    ]
+
     public static func extractTerms(from text: String, limit: Int = 24) -> [String] {
         guard !text.isEmpty, limit > 0 else { return [] }
+
+        // Phase 1: Drop whole whitespace-delimited chunks that look like URLs, emails, or secrets
+        // BEFORE splitting on punctuation so pieces of credentials/URLs/emails never leak through.
+        let safeChunks = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { chunk in
+                guard !chunk.isEmpty else { return false }
+                let lower = chunk.lowercased()
+                if lower.contains("://") || lower.hasPrefix("www.") || lower.contains("@") {
+                    return false
+                }
+                let trimmed = lower.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`()[]{}<>,;:"))
+                if secretPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
+                    return false
+                }
+                return true
+            }
+
         let separators = CharacterSet.whitespacesAndNewlines
             .union(CharacterSet(charactersIn: ",;:!?()[]{}<>\"'`~@#%^&*+=|/\\，。！？；：（）【】《》“”‘’、"))
-        let rawTokens = text.components(separatedBy: separators)
 
         var seen = Set<String>()
         var terms: [String] = []
 
-        for raw in rawTokens {
-            let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
-            guard token.count >= 2, token.count <= 48 else { continue }
-            guard isHighSignalTerm(token) else { continue }
+        for chunk in safeChunks {
+            for raw in chunk.components(separatedBy: separators) {
+                let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
+                guard token.count >= 2, token.count <= 48 else { continue }
+                let lower = token.lowercased()
+                if secretPrefixes.contains(where: { lower.hasPrefix($0) }) { continue }
+                guard isHighSignalTerm(token) else { continue }
 
-            let key = token.lowercased()
-            if seen.insert(key).inserted {
-                terms.append(token)
-                if terms.count >= limit { break }
+                if seen.insert(lower).inserted {
+                    terms.append(token)
+                    if terms.count >= limit { return terms }
+                }
             }
         }
         return terms
     }
 
     private static func isHighSignalTerm(_ token: String) -> Bool {
-        // Reject pure numbers or URLs/secrets-like long hex strings
+        // Reject pure numbers or URLs/secrets-like long hex/alphanumeric runs
         if token.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" }) { return false }
-        if token.count > 28 && !token.contains("_") && !token.contains("-") && !token.contains(".") {
+        if token.count > 24 && !token.contains("_") && !token.contains("-") && !token.contains(".") {
+            return false
+        }
+        if token.count >= 16 && token.allSatisfy({ $0.isHexDigit }) {
             return false
         }
 

@@ -61,7 +61,7 @@ final class SmallDiffMacCoordinator {
     private var hotkeyManager: GlobalHotkeyManager?
 
     var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.3"
     }
 
     var menuStatusHeadline: String {
@@ -156,6 +156,7 @@ final class SmallDiffMacCoordinator {
         voiceManager.onConfigChanged = { [weak self] updated in
             Task { @MainActor [weak self] in
                 self?.activeVoiceConfig = updated
+                self?.hotkeyManager?.updateVoiceTriggerMode(updated.triggerMode)
                 self?.onStatusChanged?()
             }
         }
@@ -173,11 +174,21 @@ final class SmallDiffMacCoordinator {
 
         if hotkeyManager == nil {
             let manager = GlobalHotkeyManager(
+                voiceTriggerMode: activeVoiceConfig.triggerMode,
                 onTrigger: { [weak self] in
                     self?.triggerManualRefine()
                 },
                 onVoiceTrigger: { [weak self] in
                     self?.triggerManualVoice()
+                },
+                onVoicePushToTalkStart: { [weak self] in
+                    self?.triggerPushToTalkStart()
+                },
+                onVoicePushToTalkFinish: { [weak self] tooShort in
+                    self?.triggerPushToTalkFinish(tooShort: tooShort)
+                },
+                onVoicePushToTalkCancel: { [weak self] in
+                    self?.panelController.cancelVoiceTurnFromPushToTalk()
                 }
             )
             manager.register()
@@ -224,6 +235,7 @@ final class SmallDiffMacCoordinator {
     func handleVoiceConfigUpdated() {
         voiceConfigManager.reloadFromStorage()
         activeVoiceConfig = voiceConfigManager.activeConfig
+        hotkeyManager?.updateVoiceTriggerMode(activeVoiceConfig.triggerMode)
         onStatusChanged?()
     }
 
@@ -261,6 +273,15 @@ final class SmallDiffMacCoordinator {
             return
         }
         panelController.triggerVoiceFromHotkey()
+    }
+
+    func triggerPushToTalkStart() {
+        guard isAccessibilityTrusted else { return }
+        panelController.triggerVoicePushToTalkStart()
+    }
+
+    func triggerPushToTalkFinish(tooShort: Bool) {
+        panelController.triggerVoicePushToTalkFinish(tooShort: tooShort)
     }
 
     func refineTextDirectly(_ text: String, style: RefineStyle? = nil) async throws -> RefineOutcome {

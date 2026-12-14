@@ -1,22 +1,20 @@
 import AVFoundation
-import Speech
 import SwiftUI
 import UIKit
 import SmallDiffCore
 
-/// Thread-safe in-memory PCM16 capture buffer (16 kHz mono). Never persists audio to disk.
-/// Simultaneously buffers full audio for local energy gating / unary fallback AND yields ~100ms
-/// raw PCM16 chunks (`3,200 bytes`) for real-time Gemini Live WebSocket streaming.
-private final class PCM16CaptureBox: @unchecked Sendable {
+/// Thread-safe in-memory PCM16 chunker (16 kHz mono). Never persists audio to disk.
+/// Yields ~100 ms raw PCM16 chunks (`3,200 bytes`) for any `VoiceDictationSession`
+/// (Google Gemini Transcribe Live 1 or Apple On-Device SpeechAnalyzer / SFSpeechRecognizer).
+private final class PCM16StreamBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var samples: [Int16] = []
     private var streamBuffer: [Int16] = []
+    private var totalSampleCount: Int = 0
     private let maxSamples: Int
     private let streamChunkSampleCount: Int = 1_600 // 100 ms @ 16 kHz
 
     init(maxDurationSeconds: Int = 60, sampleRate: Int = WAVEncoder.defaultSampleRate) {
         self.maxSamples = maxDurationSeconds * sampleRate
-        self.samples.reserveCapacity(sampleRate * 10)
         self.streamBuffer.reserveCapacity(streamChunkSampleCount * 2)
     }
 
@@ -27,14 +25,14 @@ private final class PCM16CaptureBox: @unchecked Sendable {
 
         var readyStreamData: Data?
         lock.lock()
-        let remaining = maxSamples - samples.count
+        let remaining = maxSamples - totalSampleCount
         if remaining > 0 {
             let takeCount = min(remaining, chunk.count)
             let slice = chunk.prefix(takeCount)
-            samples.append(contentsOf: slice)
+            totalSampleCount += takeCount
             streamBuffer.append(contentsOf: slice)
             if streamBuffer.count >= streamChunkSampleCount {
-                readyStreamData = Self.encodeLittleEndianPCM16(streamBuffer)
+                readyStreamData = VoicePCM16Codec.encodeLittleEndian(streamBuffer)
                 streamBuffer.removeAll(keepingCapacity: true)
             }
         }
@@ -42,56 +40,32 @@ private final class PCM16CaptureBox: @unchecked Sendable {
         return (rms, readyStreamData)
     }
 
-    func drainRemainingStreamChunk() -> Data? {
+    func drainRemaining() -> (chunk: Data?, totalSamples: Int) {
         lock.lock()
         let leftover = streamBuffer
+        let samples = totalSampleCount
         streamBuffer.removeAll(keepingCapacity: false)
+        totalSampleCount = 0
         lock.unlock()
-        guard !leftover.isEmpty else { return nil }
-        return Self.encodeLittleEndianPCM16(leftover)
-    }
-
-    func drainAndClear() -> [Int16] {
-        lock.lock()
-        let copy = samples
-        samples.removeAll(keepingCapacity: false)
-        streamBuffer.removeAll(keepingCapacity: false)
-        lock.unlock()
-        return copy
+        let data = leftover.isEmpty ? nil : VoicePCM16Codec.encodeLittleEndian(leftover)
+        return (data, samples)
     }
 
     func clear() {
         lock.lock()
-        samples.removeAll(keepingCapacity: false)
         streamBuffer.removeAll(keepingCapacity: false)
+        totalSampleCount = 0
         lock.unlock()
     }
-
-    private static func encodeLittleEndianPCM16(_ samples: [Int16]) -> Data {
-        var data = Data()
-        data.reserveCapacity(samples.count * MemoryLayout<Int16>.size)
-        for sample in samples {
-            var le = sample.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        return data
-    }
 }
 
-/// Non-isolated audio tap installer for Apple On-Device Speech recognition.
-private func attachOnDeviceSpeechTap(_ node: AVAudioInputNode, request: SFSpeechAudioBufferRecognitionRequest) {
-    node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
-        request.append(buffer)
-    }
-}
-
-/// Non-isolated audio tap installer for 16 kHz mono PCM16 cloud ASR capture, live WebSocket chunking, and RMS meter.
-private func attachCloudPCM16Tap(
+/// Non-isolated audio tap installer for 16 kHz mono PCM16 capture and RMS meter.
+private func attachUnifiedPCM16Tap(
     node: AVAudioInputNode,
     inputFormat: AVAudioFormat,
     targetFormat: AVAudioFormat,
     converter: AVAudioConverter,
-    box: PCM16CaptureBox,
+    box: PCM16StreamBox,
     onAudioChunk: @escaping @Sendable (Float, Data?) -> Void
 ) {
     let ratio = targetFormat.sampleRate / max(1.0, inputFormat.sampleRate)
@@ -118,7 +92,6 @@ private func attachCloudPCM16Tap(
             return
         }
         let (rms, streamChunk) = box.append(int16Ptr, count: Int(outputBuffer.frameLength))
-        // Map typical speech RMS (0.004 ... 0.25) smoothly to 0 ... 1 for waveform display
         let scaled = min(1.0, max(0.0, (rms - 0.003) * 5.2))
         onAudioChunk(scaled, streamChunk)
     }
@@ -149,22 +122,17 @@ final class VoiceRecorder: ObservableObject {
 
     private let voiceConfigManager: VoiceConfigManager
     private let refineConfigManager: ServiceConfigManager
-    private let voiceClient: VoiceTranscriptionClient
+    private let dictationProvider: any VoiceDictationProvider
 
     private var token: UUID?
     private var engine: AVAudioEngine?
-    private var captureBox: PCM16CaptureBox?
-    private var activeCloudConfig: VoiceServiceConfig?
-    private var activeCloudAPIKey: String?
-    private var activeLiveSession: GeminiLiveTranscribeSession?
+    private var streamBox: PCM16StreamBox?
+    private var activeConfig: VoiceServiceConfig?
+    private var activeSession: (any VoiceDictationSession)?
+    private var sessionStartTask: Task<Void, Never>?
+    private var sessionStartError: VoiceError?
     private var activeSourceTextForEdit: String?
-    private var activeContextTerms: [String] = []
     private var liveFinalizedSoFar: String = ""
-
-    // Apple On-Device fallback state
-    private var recognizer: SFSpeechRecognizer?
-    private var speechRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
 
     private var timerTask: Task<Void, Never>?
     private var transcriptionTask: Task<Void, Never>?
@@ -178,6 +146,7 @@ final class VoiceRecorder: ObservableObject {
         voiceConfigManager: VoiceConfigManager,
         refineConfigManager: ServiceConfigManager,
         voiceClient: VoiceTranscriptionClient = CloudVoiceClient(),
+        dictationProvider: (any VoiceDictationProvider)? = nil,
         initialText: String = "",
         initialProviderBadge: String? = nil,
         initialPhase: Phase = .idle,
@@ -188,7 +157,7 @@ final class VoiceRecorder: ObservableObject {
     ) {
         self.voiceConfigManager = voiceConfigManager
         self.refineConfigManager = refineConfigManager
-        self.voiceClient = voiceClient
+        self.dictationProvider = dictationProvider ?? AppleOnDeviceDictationSession.makeProvider(cloudClient: voiceClient)
         self.text = initialText
         self.lastProviderBadge = initialProviderBadge
         self.phase = initialPhase
@@ -205,9 +174,9 @@ final class VoiceRecorder: ObservableObject {
         let trimmedDraft = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldEdit = editingDraft && !trimmedDraft.isEmpty && config.engine.supportsVoiceEditing
 
+        var apiKey: String? = nil
         if config.engine.requiresNetwork {
-            // Check API key upfront for external cloud endpoints so we fail fast before recording.
-            let apiKey = voiceConfigManager.effectiveAPIKey(
+            apiKey = voiceConfigManager.effectiveAPIKey(
                 fallbackRefineKey: refineConfigManager.effectiveAPIKey()
             )
             if let url = config.normalizedBaseURL,
@@ -218,22 +187,20 @@ final class VoiceRecorder: ObservableObject {
                 return
             }
 
-            // Explicit first-time external cloud consent (SayKey PRD §6).
             if voiceConfigManager.requiresConsent(for: config) {
                 pendingLocaleAfterConsent = onDeviceLocale
                 pendingEditingDraftAfterConsent = shouldEdit
                 pendingCloudConsentDestination = "\(config.displayDestination) (\(config.modelName))"
                 return
             }
-
-            startCloudRecording(
-                config: config,
-                apiKey: apiKey,
-                sourceTextToEdit: shouldEdit ? trimmedDraft : nil
-            )
-        } else {
-            startOnDeviceRecording(locale: onDeviceLocale)
         }
+
+        startUnifiedRecording(
+            config: config,
+            apiKey: apiKey,
+            sourceTextToEdit: shouldEdit ? trimmedDraft : nil,
+            locale: onDeviceLocale
+        )
     }
 
     func approveCloudConsentAndStart() {
@@ -249,9 +216,36 @@ final class VoiceRecorder: ObservableObject {
         pendingCloudConsentDestination = nil
     }
 
-    // MARK: - Cloud Bilingual Recording (Gemini Live 1 Streaming / Gemini 1 ZDR / OpenAI gpt-transcribe)
+    // MARK: - Unified Dictation Pipeline (Google Gemini Live 1 / Apple On-Device)
 
-    private func startCloudRecording(config: VoiceServiceConfig, apiKey: String?, sourceTextToEdit: String?) {
+    private func startUnifiedRecording(
+        config: VoiceServiceConfig,
+        apiKey: String?,
+        sourceTextToEdit: String?,
+        locale: String
+    ) {
+        let contextTerms = ContextTermExtractor.extractTerms(from: sourceTextToEdit ?? text)
+        let request = VoiceDictationRequest(
+            config: config,
+            apiKey: apiKey,
+            sourceText: sourceTextToEdit,
+            contextTerms: contextTerms,
+            locale: locale
+        )
+
+        let session: any VoiceDictationSession
+        do {
+            session = try dictationProvider.makeSession(request: request)
+        } catch let error as VoiceError {
+            isErrorMessage = true
+            message = error.userMessage
+            return
+        } catch {
+            isErrorMessage = true
+            message = error.localizedDescription
+            return
+        }
+
         let id = UUID()
         token = id
         phase = .authorizing
@@ -260,33 +254,31 @@ final class VoiceRecorder: ObservableObject {
         liveFinalizedSoFar = ""
         isVoiceEditingDraft = (sourceTextToEdit != nil)
         activeSourceTextForEdit = sourceTextToEdit
-        activeContextTerms = ContextTermExtractor.extractTerms(from: sourceTextToEdit ?? text)
+        activeConfig = config
+        activeSession = session
+        sessionStartError = nil
         message = nil
         isErrorMessage = false
         audioLevel = 0
         elapsedSeconds = 0
-        activeCloudConfig = config
-        activeCloudAPIKey = apiKey
 
         Task {
             let granted = await AVAudioApplication.requestRecordPermission()
-            guard token == id else { return }
+            guard token == id else {
+                await session.cancel()
+                return
+            }
             guard granted else {
                 return cancel("Allow microphone access in iOS Settings to dictate.", isError: true)
             }
             guard UIApplication.shared.applicationState == .active else {
                 return cancel("Tap Speak again when SmallDiff is active.", isError: false)
             }
-            beginCloudCapture(id: id, config: config, apiKey: apiKey, sourceTextToEdit: sourceTextToEdit)
+            beginUnifiedCapture(id: id, session: session)
         }
     }
 
-    private func beginCloudCapture(
-        id: UUID,
-        config: VoiceServiceConfig,
-        apiKey: String?,
-        sourceTextToEdit: String?
-    ) {
+    private func beginUnifiedCapture(id: UUID, session: any VoiceDictationSession) {
         let audioSession = AVAudioSession.sharedInstance()
         let audioEngine = AVAudioEngine()
         do {
@@ -310,38 +302,35 @@ final class VoiceRecorder: ObservableObject {
                 return cancel("Could not initialize audio format converter.", isError: true)
             }
 
-            // Start Gemini Live WebSocket in parallel so mic captures at t=0ms with zero clipped syllables.
-            if config.engine.supportsLiveStreaming {
-                let liveSession = GeminiLiveTranscribeSession(
-                    config: config,
-                    apiKey: apiKey,
-                    sourceText: sourceTextToEdit,
-                    contextTerms: activeContextTerms,
-                    onEvent: { [weak self] event in
+            // Start backend session in parallel so mic captures at t=0ms with zero clipped opening syllables.
+            sessionStartTask = Task { [weak self] in
+                do {
+                    try await session.start { [weak self] event in
                         Task { @MainActor [weak self] in
-                            self?.handleLiveStreamEvent(event, tokenID: id)
+                            self?.handleStreamEvent(event, tokenID: id)
                         }
                     }
-                )
-                self.activeLiveSession = liveSession
-                Task { [weak self] in
-                    do {
-                        try await liveSession.startConnection()
-                    } catch {
-                        // Silently drop live session; stop() will automatically fall back to unary ZDR gemini-transcribe-1.
-                        await MainActor.run {
-                            guard let self, self.token == id else { return }
-                            self.activeLiveSession = nil
-                        }
+                } catch let voiceError as VoiceError {
+                    await MainActor.run {
+                        guard let self, self.token == id else { return }
+                        self.sessionStartError = voiceError
+                        self.cancel(voiceError.userMessage, isError: true)
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard let self, self.token == id else { return }
+                        let mapped = VoiceError.webSocketError(error.localizedDescription)
+                        self.sessionStartError = mapped
+                        self.cancel(mapped.userMessage, isError: true)
                     }
                 }
             }
 
-            let box = PCM16CaptureBox(maxDurationSeconds: Self.maxRecordingSeconds)
-            self.captureBox = box
+            let box = PCM16StreamBox(maxDurationSeconds: Self.maxRecordingSeconds)
+            self.streamBox = box
             self.engine = audioEngine
 
-            attachCloudPCM16Tap(
+            attachUnifiedPCM16Tap(
                 node: inputNode,
                 inputFormat: inputFormat,
                 targetFormat: targetFormat,
@@ -351,9 +340,9 @@ final class VoiceRecorder: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.token == id, self.phase == .recording else { return }
                     self.audioLevel = (self.audioLevel * 0.45) + (level * 0.55)
-                    if let streamChunk, let liveSession = self.activeLiveSession {
+                    if let streamChunk, let activeSession = self.activeSession {
                         Task {
-                            await liveSession.sendPCM16Chunk(streamChunk)
+                            await activeSession.feedPCM16(streamChunk)
                         }
                     }
                 }
@@ -361,6 +350,10 @@ final class VoiceRecorder: ObservableObject {
 
             audioEngine.prepare()
             try audioEngine.start()
+            guard token == id, sessionStartError == nil else {
+                stopAudio()
+                return
+            }
             phase = .recording
             startElapsedTimer(id: id)
         } catch {
@@ -368,25 +361,25 @@ final class VoiceRecorder: ObservableObject {
         }
     }
 
-    private func handleLiveStreamEvent(_ event: VoiceStreamEvent, tokenID: UUID) {
+    private func handleStreamEvent(_ event: VoiceStreamEvent, tokenID: UUID) {
         guard token == tokenID else { return }
         switch event {
         case .connected:
             break
         case .interim(let partial):
+            let cleanPartial = partial.trimmingCharacters(in: .whitespacesAndNewlines)
             if isVoiceEditingDraft {
-                liveInterimText = partial
+                liveInterimText = cleanPartial
             } else if liveFinalizedSoFar.isEmpty {
-                liveInterimText = partial
+                liveInterimText = cleanPartial
+            } else if cleanPartial.isEmpty {
+                liveInterimText = liveFinalizedSoFar
             } else {
-                liveInterimText = liveFinalizedSoFar + " " + partial
+                liveInterimText = liveFinalizedSoFar + " " + cleanPartial
             }
         case .finalized(let finalText, _, _):
-            if isVoiceEditingDraft {
-                // Keep document untouched until turn completes so user sees spoken edit command in caption.
-                liveFinalizedSoFar = finalText
-            } else {
-                liveFinalizedSoFar = finalText
+            liveFinalizedSoFar = finalText
+            if !isVoiceEditingDraft {
                 liveInterimText = finalText
             }
         case .turnComplete, .goAway:
@@ -394,103 +387,7 @@ final class VoiceRecorder: ObservableObject {
         }
     }
 
-    // MARK: - Apple On-Device Fallback
-
-    private func startOnDeviceRecording(locale: String) {
-        let id = UUID()
-        token = id
-        phase = .authorizing
-        originalText = text
-        liveInterimText = ""
-        isVoiceEditingDraft = false
-        activeSourceTextForEdit = nil
-        message = nil
-        isErrorMessage = false
-        audioLevel = 0
-        elapsedSeconds = 0
-        activeCloudConfig = nil
-        activeCloudAPIKey = nil
-
-        Task {
-            let allowed = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { status in
-                    continuation.resume(returning: status == .authorized)
-                }
-            }
-            guard token == id else { return }
-            guard allowed else {
-                return cancel("Allow Speech Recognition in Settings for Apple On-Device mode.", isError: true)
-            }
-            let granted = await AVAudioApplication.requestRecordPermission()
-            guard token == id else { return }
-            guard granted else {
-                return cancel("Allow microphone access in Settings to dictate.", isError: true)
-            }
-            guard UIApplication.shared.applicationState == .active else {
-                return cancel("Tap Speak again when SmallDiff is active.", isError: false)
-            }
-            beginOnDeviceCapture(id: id, locale: locale)
-        }
-    }
-
-    private func beginOnDeviceCapture(id: UUID, locale: String) {
-        guard let service = SFSpeechRecognizer(locale: Locale(identifier: locale)),
-              service.isAvailable,
-              service.supportsOnDeviceRecognition else {
-            return cancel("Apple On-Device speech is unavailable for this locale. Switch to Google Gemini Live in Settings.", isError: true)
-        }
-        let audio = AVAudioSession.sharedInstance()
-        let input = AVAudioEngine()
-        do {
-            try audio.setCategory(.record, mode: .measurement)
-            try audio.setActive(true)
-            let node = input.inputNode
-            let format = node.outputFormat(forBus: 0)
-            guard format.channelCount > 0, format.sampleRate > 0 else {
-                try? audio.setActive(false, options: .notifyOthersOnDeactivation)
-                return cancel("No microphone is available.", isError: true)
-            }
-            let stream = SFSpeechAudioBufferRecognitionRequest()
-            stream.requiresOnDeviceRecognition = true
-            stream.shouldReportPartialResults = true
-            stream.taskHint = .dictation
-            engine = input
-            recognizer = service
-            speechRequest = stream
-            attachOnDeviceSpeechTap(node, request: stream)
-            phase = .recording
-            recognitionTask = service.recognitionTask(with: stream) { [weak self] result, error in
-                let transcript = result?.bestTranscription.formattedString
-                let isFinal = result?.isFinal == true
-                let failed = error != nil
-                Task { @MainActor [weak self] in
-                    guard let self, self.token == id else { return }
-                    if let transcript, !transcript.isEmpty {
-                        self.text = self.originalText.isEmpty ? transcript : self.originalText + " " + transcript
-                    }
-                    if isFinal {
-                        let finalText = self.text
-                        let badge = VoiceEngineKind.appleOnDevice.shortBadge
-                        self.lastProviderBadge = badge
-                        self.lastLatencyMs = nil
-                        self.reset()
-                        if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            self.onTranscriptReady?(finalText, badge)
-                        }
-                    } else if failed {
-                        self.cancel("Could not finish on-device dictation. Try again.", isError: true)
-                    }
-                }
-            }
-            input.prepare()
-            try input.start()
-            startElapsedTimer(id: id)
-        } catch {
-            cancel("Could not start recording. Check the microphone and try again.", isError: true)
-        }
-    }
-
-    // MARK: - Stop & Finalize
+    // MARK: - Stop & Finalize (Zero Hidden Cross-Engine Fallback)
 
     func stop() {
         guard phase == .recording, let id = token else { return }
@@ -499,108 +396,77 @@ final class VoiceRecorder: ObservableObject {
         stopAudio()
         audioLevel = 0
 
-        if let cloudConfig = activeCloudConfig {
-            let leftoverChunk = captureBox?.drainRemainingStreamChunk()
-            let samples = captureBox?.drainAndClear() ?? []
-            captureBox = nil
-            let liveSession = activeLiveSession
-            activeLiveSession = nil
-            let sourceTextToEdit = activeSourceTextForEdit
-            let contextTerms = activeContextTerms
+        let drained = streamBox?.drainRemaining() ?? (nil, 0)
+        streamBox = nil
+        let duration = WAVEncoder.durationSeconds(sampleCount: drained.totalSamples)
+
+        guard let session = activeSession, let config = activeConfig else {
+            reset()
+            return
+        }
+        activeSession = nil
+        let sourceTextToEdit = activeSourceTextForEdit
+        let pendingStartTask = sessionStartTask
+        sessionStartTask = nil
+
+        phase = .transcribing
+        message = nil
+        isErrorMessage = false
+
+        transcriptionTask = Task { [weak self] in
+            guard let self else { return }
+            if let pendingStartTask {
+                await pendingStartTask.value
+            }
+            guard !Task.isCancelled, self.token == id else { return }
+            if let startError = self.sessionStartError {
+                self.cancel(startError.userMessage, isError: true)
+                return
+            }
+
+            if let leftover = drained.chunk {
+                await session.feedPCM16(leftover)
+            }
 
             do {
-                let assessment = try VoiceAudioGate.validateForCloudUpload(samples: samples)
-                let wavData = WAVEncoder.encodePCM16Mono(samples: samples)
-                let apiKey = activeCloudAPIKey
-                phase = .transcribing
-                message = nil
-                isErrorMessage = false
+                let result = try await session.finish(audioDurationSeconds: duration)
+                guard !Task.isCancelled, self.token == id else { return }
 
-                transcriptionTask = Task { [weak self] in
-                    guard let self else { return }
-                    do {
-                        let result: VoiceTranscriptionResult
-                        if let liveSession {
-                            if let leftoverChunk {
-                                await liveSession.sendPCM16Chunk(leftoverChunk)
-                            }
-                            do {
-                                result = try await liveSession.finishTurn(audioDurationSeconds: assessment.durationSeconds)
-                            } catch let liveError as VoiceError {
-                                if liveError == .cancelled {
-                                    throw liveError
-                                }
-                                if case .unauthorized = liveError { throw liveError }
-                                if case .missingAPIKey = liveError { throw liveError }
-                                // Seamless unary ZDR fallback (`gemini-transcribe-1`) if WebSocket fails.
-                                result = try await self.voiceClient.transcribe(
-                                    audioWAVData: wavData,
-                                    audioDurationSeconds: assessment.durationSeconds,
-                                    config: cloudConfig,
-                                    apiKey: apiKey,
-                                    sourceText: sourceTextToEdit,
-                                    contextTerms: contextTerms
-                                )
-                            }
-                        } else {
-                            result = try await self.voiceClient.transcribe(
-                                audioWAVData: wavData,
-                                audioDurationSeconds: assessment.durationSeconds,
-                                config: cloudConfig,
-                                apiKey: apiKey,
-                                sourceText: sourceTextToEdit,
-                                contextTerms: contextTerms
-                            )
-                        }
+                let finalOutput: String
+                if sourceTextToEdit != nil {
+                    finalOutput = result.text
+                } else {
+                    finalOutput = self.originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? result.text
+                        : self.originalText + "\n" + result.text
+                }
 
-                        guard !Task.isCancelled, self.token == id else { return }
-                        let finalOutput: String
-                        if sourceTextToEdit != nil {
-                            // Single-pass voice editing replaces the draft with the edited revision.
-                            finalOutput = result.text
-                        } else {
-                            finalOutput = self.originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? result.text
-                                : self.originalText + "\n" + result.text
-                        }
-
-                        self.text = finalOutput
-                        let badge = sourceTextToEdit != nil ? "Gemini Voice Edit" : cloudConfig.engine.shortBadge
-                        self.lastProviderBadge = badge
-                        self.lastLatencyMs = result.latencyMilliseconds
-                        self.isErrorMessage = false
-                        self.reset()
-                        if !finalOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            self.onTranscriptReady?(finalOutput, badge)
-                        }
-                    } catch let voiceError as VoiceError {
-                        guard !Task.isCancelled, self.token == id else { return }
-                        if voiceError == .cancelled {
-                            self.reset()
-                        } else {
-                            self.cancel(voiceError.userMessage, isError: true)
-                        }
-                    } catch {
-                        guard !Task.isCancelled, self.token == id else { return }
-                        self.cancel(error.localizedDescription, isError: true)
+                self.text = finalOutput
+                let badge = sourceTextToEdit != nil ? "Gemini Voice Edit" : config.engine.shortBadge
+                self.lastProviderBadge = badge
+                self.lastLatencyMs = config.engine.requiresNetwork ? result.latencyMilliseconds : nil
+                self.isErrorMessage = false
+                self.reset()
+                if !finalOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.onTranscriptReady?(finalOutput, badge)
+                }
+            } catch let voiceError as VoiceError {
+                guard !Task.isCancelled, self.token == id else { return }
+                if voiceError == .cancelled {
+                    self.reset()
+                } else {
+                    let isHardError: Bool
+                    switch voiceError {
+                    case .emptyAudio, .audioTooShort, .silenceOnly:
+                        isHardError = false
+                    default:
+                        isHardError = true
                     }
+                    self.cancel(voiceError.userMessage, isError: isHardError)
                 }
-            } catch let gateError as VoiceError {
-                Task { await liveSession?.cancel() }
-                cancel(gateError.userMessage, isError: false)
             } catch {
-                Task { await liveSession?.cancel() }
-                cancel(error.localizedDescription, isError: true)
-            }
-        } else {
-            // Apple On-Device finalization
-            phase = .transcribing
-            speechRequest?.endAudio()
-            timerTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
-                if !Task.isCancelled, self?.token == id {
-                    self?.cancel("No final transcript received. Try again.", isError: true)
-                }
+                guard !Task.isCancelled, self.token == id else { return }
+                self.cancel(error.localizedDescription, isError: true)
             }
         }
     }
@@ -646,24 +512,21 @@ final class VoiceRecorder: ObservableObject {
         token = nil
         timerTask?.cancel()
         timerTask = nil
+        sessionStartTask?.cancel()
+        sessionStartTask = nil
+        sessionStartError = nil
         transcriptionTask?.cancel()
         transcriptionTask = nil
-        let session = activeLiveSession
-        activeLiveSession = nil
+        let session = activeSession
+        activeSession = nil
         if let session {
             Task { await session.cancel() }
         }
         stopAudio()
-        captureBox?.clear()
-        captureBox = nil
-        recognitionTask?.cancel()
-        recognitionTask = nil
-        speechRequest = nil
-        recognizer = nil
-        activeCloudConfig = nil
-        activeCloudAPIKey = nil
+        streamBox?.clear()
+        streamBox = nil
+        activeConfig = nil
         activeSourceTextForEdit = nil
-        activeContextTerms = []
         originalText = ""
         liveInterimText = ""
         liveFinalizedSoFar = ""

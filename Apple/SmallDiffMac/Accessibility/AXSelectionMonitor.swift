@@ -582,6 +582,68 @@ final class AXSelectionMonitor {
         }
     }
 
+    /// Reads a short, privacy-safe local context snippet (frontmost app name + focused window title +
+    /// at most ±200 characters around the caret inside non-secure editable inputs) so `ContextTermExtractor`
+    /// can harvest high-signal filenames/code identifiers for Gemini's zero-cost `custom_vocabulary`
+    /// without ever transmitting prose, passwords, URLs, or secrets.
+    @MainActor
+    func probeVoiceContextSnippetSync() -> String? {
+        let context = ProbeContext.captureCurrent()
+        guard !context.isSecureEventInput,
+              AccessibilityPermissions.isTrusted(prompt: false),
+              let pid = context.frontmostPID,
+              pid != selfPID else {
+            return nil
+        }
+
+        return axQueue.sync {
+            var pieces: [String] = []
+            if let appName = context.frontmostAppName, !appName.isEmpty {
+                pieces.append(appName)
+            }
+
+            let appElement = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appElement, 0.25)
+
+            var focusedWindowRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
+               let focusedWindowRef,
+               CFGetTypeID(focusedWindowRef) == AXUIElementGetTypeID() {
+                let windowElement = unsafeBitCast(focusedWindowRef, to: AXUIElement.self)
+                if let title = Self.copyStringAttribute(windowElement, attribute: kAXTitleAttribute as CFString),
+                   !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pieces.append(String(title.prefix(160)))
+                }
+            }
+
+            if let element = copyFocusedElement(for: pid) {
+                AXUIElementSetMessagingTimeout(element, 0.25)
+                if !isSecureTextElement(element) {
+                    let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+                    if let editableHost = resolveEditableElement(from: element, role: role),
+                       !isSecureTextElement(editableHost),
+                       let rawValue = Self.copyStringAttribute(editableHost, attribute: kAXValueAttribute as CFString),
+                       !rawValue.isEmpty {
+                        let nsText = rawValue as NSString
+                        let totalLen = nsText.length
+                        let caret = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
+                            ?? Self.copyRangeAttribute(editableHost, attribute: kAXSelectedTextRangeAttribute as CFString)
+                        let anchorCenter = min(max(0, caret?.location ?? totalLen), totalLen)
+                        let start = max(0, anchorCenter - 200)
+                        let end = min(totalLen, anchorCenter + 200)
+                        if end > start {
+                            let windowSlice = nsText.substring(with: NSRange(location: start, length: end - start))
+                            pieces.append(windowSlice)
+                        }
+                    }
+                }
+            }
+
+            let combined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return combined.isEmpty ? nil : combined
+        }
+    }
+
     private func handleActivatedApp(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
         if pid == selfPID {

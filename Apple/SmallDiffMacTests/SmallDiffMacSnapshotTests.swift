@@ -394,6 +394,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             ),
             engineBadge: VoiceEngineKind.geminiLive.shortBadge,
             modeLabel: "Smart",
+            pushToTalkKeyLabel: "Right ⌥",
             onFinish: {},
             onCancel: {},
             onApproveConsent: {},

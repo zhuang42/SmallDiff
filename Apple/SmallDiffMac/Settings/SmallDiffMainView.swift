@@ -418,7 +418,7 @@ struct SmallDiffMainView: View {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("Global Shortcuts")
                         .font(.subheadline.weight(.medium))
-                    Text("Refine selection/sentence (⌥⇧R) or SayKey live dictation & voice edit (⌥⇧V).")
+                    Text(voiceShortcutSummary)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -438,7 +438,7 @@ struct SmallDiffMainView: View {
                         Image(systemName: "mic.fill")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
-                        Text("⌥ ⇧ V")
+                        Text(coordinator.activeVoiceConfig.triggerMode.shortKeyLabel)
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.primary)
                     }
@@ -460,6 +460,17 @@ struct SmallDiffMainView: View {
             RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    private var voiceShortcutSummary: String {
+        switch coordinator.activeVoiceConfig.triggerMode {
+        case .holdRightOption:
+            return "Refine selection (⌥⇧R) · Hold Right ⌥ to dictate (or ⌥⇧V toggle)."
+        case .holdFn:
+            return "Refine selection (⌥⇧R) · Hold Fn to dictate (or ⌥⇧V toggle)."
+        case .toggleShortcutOnly:
+            return "Refine selection/sentence (⌥⇧R) or SayKey live dictation & voice edit (⌥⇧V)."
+        }
     }
 
     private var footerHint: some View {
