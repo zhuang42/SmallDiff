@@ -396,9 +396,9 @@ final class VoiceRecorder: ObservableObject {
         stopAudio()
         audioLevel = 0
 
-        let drained = streamBox?.drainRemaining() ?? (nil, 0)
+        let (leftoverChunk, totalSamples) = streamBox?.drainRemaining() ?? (chunk: nil, totalSamples: 0)
         streamBox = nil
-        let duration = WAVEncoder.durationSeconds(sampleCount: drained.totalSamples)
+        let duration = WAVEncoder.durationSeconds(sampleCount: totalSamples)
 
         guard let session = activeSession, let config = activeConfig else {
             reset()
@@ -424,7 +424,7 @@ final class VoiceRecorder: ObservableObject {
                 return
             }
 
-            if let leftover = drained.chunk {
+            if let leftover = leftoverChunk {
                 await session.feedPCM16(leftover)
             }
 
