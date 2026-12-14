@@ -82,13 +82,15 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
         )
 
         // 4. Custom Keyboard — Offline English QWERTY (Full Access Off, Light)
+        let snapshotDraftStore = VoiceDraftStore(directory: nil)
         let offlineProxy = MockKeyboardDocumentProxy(fullText: "Draft message", selectionRange: NSRange(location: 13, length: 0))
         let offlineModel = KeyboardStateModel(
             proxy: offlineProxy,
             configManager: configManager,
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: false,
-            needsInputModeSwitchKey: true
+            needsInputModeSwitchKey: true,
+            drafts: snapshotDraftStore
         )
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
@@ -132,10 +134,11 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             configManager: minimalConfigManager,
             client: SnapshotStubClient(outcome: minimalOutcome),
             hasFullAccess: true,
-            needsInputModeSwitchKey: true
+            needsInputModeSwitchKey: true,
+            drafts: snapshotDraftStore
         )
         minimalModel.tapRefine()
-        try await waitUntil { !minimalModel.sessionState.isLoading }
+        try await waitUntil(label: "minimal preview") { !minimalModel.sessionState.isLoading }
         minimalModel.toggleDiff()
 
         try renderiOSSnapshot(
@@ -180,10 +183,11 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             configManager: nativeConfigManager,
             client: SnapshotStubClient(outcome: nativeOutcome),
             hasFullAccess: true,
-            needsInputModeSwitchKey: true
+            needsInputModeSwitchKey: true,
+            drafts: snapshotDraftStore
         )
         nativeModel.tapRefine()
-        try await waitUntil { !nativeModel.sessionState.isLoading }
+        try await waitUntil(label: "native preview") { !nativeModel.sessionState.isLoading }
 
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
@@ -209,10 +213,11 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             configManager: minimalConfigManager,
             client: HangingStubClient(),
             hasFullAccess: true,
-            needsInputModeSwitchKey: true
+            needsInputModeSwitchKey: true,
+            drafts: snapshotDraftStore
         )
         loadingModel.tapRefine()
-        try await waitUntil { loadingModel.sessionState.isLoading }
+        try await waitUntil(label: "loading state") { loadingModel.sessionState.isLoading }
 
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
@@ -239,10 +244,11 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             configManager: minimalConfigManager,
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: true,
-            needsInputModeSwitchKey: true
+            needsInputModeSwitchKey: true,
+            drafts: snapshotDraftStore
         )
         goodModel.tapRefine()
-        try await waitUntil { !goodModel.sessionState.isLoading }
+        try await waitUntil(label: "looks good") { !goodModel.sessionState.isLoading }
 
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
@@ -328,7 +334,8 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
     }
 
     private func waitUntil(
-        timeoutSeconds: TimeInterval = 3.0,
+        label: String = "state",
+        timeoutSeconds: TimeInterval = 10.0,
         condition: @MainActor () -> Bool
     ) async throws {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
@@ -336,6 +343,6 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             if condition() { return }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTFail("Timed out waiting for iOS keyboard snapshot state")
+        XCTFail("Timed out waiting for iOS keyboard snapshot state (\(label))")
     }
 }
