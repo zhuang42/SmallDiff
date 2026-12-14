@@ -172,15 +172,15 @@ final class RefineSessionControllerTests: XCTestCase {
         guard case .awaitingExternalConsent(let destination, let originKey, _) = controller.state else {
             return XCTFail("Expected external consent gate")
         }
-        XCTAssertEqual(destination, "https://api.openai.com")
-        XCTAssertEqual(originKey, "https://api.openai.com")
+        XCTAssertEqual(destination, "https://generativelanguage.googleapis.com")
+        XCTAssertEqual(originKey, "https://generativelanguage.googleapis.com")
 
         // Approve consent -> sends request and persists consent for future calls.
         XCTAssertTrue(controller.approveExternalConsentAndProceed(currentAnchor: anchor))
         try await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(client.callCount, 1)
-        XCTAssertTrue(configManager.hasConsented(toOrigin: "https://api.openai.com"))
+        XCTAssertTrue(configManager.hasConsented(toOrigin: "https://generativelanguage.googleapis.com"))
         if case .preview(_, .looksGood, _, false) = controller.state {
             // Expected
         } else {
