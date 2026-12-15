@@ -371,7 +371,7 @@ final class MacVoiceRecorder {
         latestInterimText = ""
         latestFinalizedText = ""
         currentSourceText = nil
-        pendingContextSnippet = nil
+        pendingVocabularyContext = VocabularyContext()
         hudState = .idle
     }
 
