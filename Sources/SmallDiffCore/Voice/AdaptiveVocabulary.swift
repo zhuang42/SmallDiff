@@ -896,9 +896,6 @@ public enum PostDictationEditLearner {
             func isContentAllowed(_ r: Range<String.Index>) -> Bool {
                 hasPOSTags ? contentTokenSpans.contains(where: { $0.overlaps(r) }) : true
             }
-            func isOOV(_ r: Range<String.Index>) -> Bool {
-                oovSpans.contains(where: { $0.overlaps(r) })
-            }
 
             // Expand left: absorb a contiguous 1-char surname/prefix (e.g. "朱"+"圣祎", "徐"+"永昊",
             // "杨"+"锋", "哈"+"特灵", "庞"+"清") when POS-tagged as non-function word, OR a 2-char OOV
@@ -916,13 +913,7 @@ public enum PostDictationEditLearner {
                 let mergedLen = curLen + prevLen
                 guard mergedLen <= 4 else { break }
 
-                if prevLen == 1 {
-                    // Only absorb a 1-char left neighbor when the edited token itself is 1 char
-                    // (e.g. "杨"+"锋", "李"+"斯") or when NLTagger explicitly tagged the prefix as OOV/NER.
-                    // Never glue an ordinary 1-char word (e.g. "跟") onto an already-complete 2-char token ("蓝舟").
-                    guard curLen == 1 else { break }
-                    loIdx -= 1
-                } else if prevLen == 2 && curLen <= 2 && isOOV(prevRange) {
+                if prevLen == 1 && curLen == 1 {
                     loIdx -= 1
                 } else {
                     break
@@ -945,10 +936,6 @@ public enum PostDictationEditLearner {
                 guard mergedLen <= 4 else { break }
 
                 if curLen == 1 && nextLen == 1 {
-                    hiIdx += 1
-                } else if nextLen == 1 && hasPOSTags && curLen <= 2 && changedRange.upperBound >= curHi {
-                    hiIdx += 1
-                } else if nextLen <= 2 && isOOV(nextRange) && changedRange.upperBound >= curHi {
                     hiIdx += 1
                 } else {
                     break
