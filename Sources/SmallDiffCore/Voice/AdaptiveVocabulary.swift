@@ -917,9 +917,10 @@ public enum PostDictationEditLearner {
                 guard mergedLen <= 4 else { break }
 
                 if prevLen == 1 {
-                    // Without POS tags (non-Apple host), only merge left into a 1-char token so a
-                    // preposition like "跟" is never attached to an already-complete 2-char token.
-                    guard hasPOSTags || curLen == 1 else { break }
+                    // Only absorb a 1-char left neighbor when the edited token itself is 1 char
+                    // (e.g. "杨"+"锋", "李"+"斯") or when NLTagger explicitly tagged the prefix as OOV/NER.
+                    // Never glue an ordinary 1-char word (e.g. "跟") onto an already-complete 2-char token ("蓝舟").
+                    guard curLen == 1 else { break }
                     loIdx -= 1
                 } else if prevLen == 2 && curLen <= 2 && isOOV(prevRange) {
                     loIdx -= 1

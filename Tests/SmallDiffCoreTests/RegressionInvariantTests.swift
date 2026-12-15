@@ -487,7 +487,15 @@ final class RegressionInvariantTests: XCTestCase {
                 return ["明天", "跟", "蓝舟", "讨论", "一下", "方案"]
             }
         )
+        #if canImport(NaturalLanguage)
+        XCTAssertEqual(
+            zhFix,
+            ["蓝舟"],
+            "INV-17 zhFix mismatch: \(AppleNaturalLanguageVocabulary.debugTagSummary(in: "明天跟蓝舟讨论一下方案"))"
+        )
+        #else
         XCTAssertEqual(zhFix, ["蓝舟"])
+        #endif
 
         // Unrelated full-field rewrite or secret paste learns nothing.
         XCTAssertTrue(PostDictationEditLearner.extractCorrectedTerms(

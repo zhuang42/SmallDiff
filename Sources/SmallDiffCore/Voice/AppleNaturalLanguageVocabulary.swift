@@ -124,29 +124,27 @@ public enum AppleNaturalLanguageVocabulary {
         return (namedEntities, oovSpans, contentTokenSpans)
     }
 
-    /// Compact `NLTagger(.nameType)` + `NLTokenizer` diagnostic string for eval traces (never used in scoring).
+    /// Compact `NLTagger(.nameTypeOrLexicalClass)` + `NLTokenizer` diagnostic string for eval traces (never used in scoring).
     public static func debugTagSummary(in text: String) -> String {
         guard !text.isEmpty else { return "" }
-        let tagger = NLTagger(tagSchemes: [.nameType])
+        let tagger = NLTagger(tagSchemes: [.nameTypeOrLexicalClass])
         tagger.string = text
         let lang = tagger.dominantLanguage?.rawValue ?? "und"
         let hasLex = tagger.dominantLanguage.map {
             NLTagger.availableTagSchemes(for: .word, language: $0).contains(.lexicalClass)
         } ?? false
-        var nerParts: [String] = []
+        var parts: [String] = []
         tagger.enumerateTags(
             in: text.startIndex..<text.endIndex,
             unit: .word,
-            scheme: .nameType,
+            scheme: .nameTypeOrLexicalClass,
             options: [.omitPunctuation, .omitWhitespace, .joinNames]
         ) { tag, range in
-            if let tag, tag != .otherWord {
-                nerParts.append("\(text[range]):\(tag.rawValue)")
-            }
+            parts.append("\(text[range]):\(tag?.rawValue ?? "nil")")
             return true
         }
         let toks = tokenizeWords(text).joined(separator: "|")
-        return "lang=\(lang) lexPOS=\(hasLex) NER=[\(nerParts.joined(separator: ", "))] TOK=[\(toks)]"
+        return "lang=\(lang) lexPOS=\(hasLex) TAGS=[\(parts.joined(separator: " "))] TOK=[\(toks)]"
     }
 
     /// Language-aware word segmentation via Apple's native `NLTokenizer(unit: .word)` (EN + ZH).
