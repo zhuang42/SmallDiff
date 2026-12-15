@@ -18,7 +18,6 @@ targets:
     sources:
       - path: SmallDiffMac
       - path: Shared
-      - path: SharedVoice
     dependencies:
       - package: SmallDiffCore
     settings:
@@ -81,7 +80,6 @@ targets:
     sources:
       - path: SmallDiffiOS
       - path: Shared
-      - path: SharedVoice
     dependencies:
       - package: SmallDiffCore
       - target: SmallDiffKeyboard

@@ -1,2 +1,4 @@
 Evals/datasets/vocab_personalization/*.json filter=lfs diff=lfs merge=lfs -text
 Evals/datasets/vocab_personalization/*.jsonl filter=lfs diff=lfs merge=lfs -text
+Evals/datasets/asr_audio_eval/audio/*.wav filter=lfs diff=lfs merge=lfs -text
+Evals/datasets/asr_audio_eval/*.jsonl filter=lfs diff=lfs merge=lfs -text

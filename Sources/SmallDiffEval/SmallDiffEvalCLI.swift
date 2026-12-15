@@ -99,6 +99,8 @@ private struct CLIOptions {
     var datasetPath: String = "Evals/smalldiff_eval_v1.json"
     var vocabDatasetDir: String = "Evals/datasets/vocab_personalization"
     var vocabEval: Bool = false
+    var appleASREval: Bool = false
+    var asrDatasetDir: String = "Evals/datasets/asr_audio_eval"
     var targets: [EvalTarget] = []
     var ollamaURL: String = normalizeOllamaBaseURL(ProcessInfo.processInfo.environment["OLLAMA_HOST"])
     var openAIURL: String = ProcessInfo.processInfo.environment["OPENAI_BASE_URL"] ?? "https://api.openai.com/v1"
@@ -122,6 +124,10 @@ private func parseArgs(_ args: [String]) -> CLIOptions {
             if i + 1 < args.count { opts.vocabDatasetDir = args[i + 1]; i += 1 }
         case "--vocab-eval":
             opts.vocabEval = true
+        case "--apple-asr-eval":
+            opts.appleASREval = true
+        case "--asr-dataset-dir":
+            if i + 1 < args.count { opts.asrDatasetDir = args[i + 1]; i += 1 }
         case "--target":
             if i + 1 < args.count, let target = EvalTarget.parse(args[i + 1]) {
                 opts.targets.append(target)
@@ -166,10 +172,13 @@ private func printUsage() {
     Usage:
       swift run SmallDiffEval --dry-run [--dataset Evals/smalldiff_eval_v1.json]
       swift run -c release SmallDiffEval --vocab-eval [--dataset-dir Evals/datasets/vocab_personalization]
+      swift run -c release SmallDiffEval --apple-asr-eval [--asr-dataset-dir Evals/datasets/asr_audio_eval]
       swift run SmallDiffEval --target apple --target ollama:gemma4:e4b --output eval_report.md
 
     Options:
       --vocab-eval           Run native Swift AdaptiveVocabularyStore eval on Git LFS public datasets
+      --apple-asr-eval       Run end-to-end real-audio ASR eval via Apple SpeechAnalyzer (DictationTranscriber)
+      --asr-dataset-dir <d>  Directory of real-audio ASR eval WAVs + manifest.jsonl
       --dataset-dir <dir>    Directory of vocab personalization datasets (default: Evals/datasets/vocab_personalization)
       --dataset <path>       Path to JSON refine eval dataset (default: Evals/smalldiff_eval_v1.json)
       --target <spec>        Repeatable target: 'apple', 'ollama:<model>', or 'openai:<model>'
@@ -197,6 +206,20 @@ struct SmallDiffEvalRunner {
                 )
             } catch {
                 fputs("Vocab personalization eval failed: \(error)\n", stderr)
+                exit(1)
+            }
+            return
+        }
+
+        if opts.appleASREval {
+            do {
+                try await AppleASREndToEndEval.run(
+                    asrDatasetDir: opts.asrDatasetDir,
+                    distractorsPath: "\(opts.vocabDatasetDir)/rare_distractors_30k.json",
+                    limit: opts.limit
+                )
+            } catch {
+                fputs("Apple SpeechAnalyzer end-to-end ASR eval failed: \(error)\n", stderr)
                 exit(1)
             }
             return

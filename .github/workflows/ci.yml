@@ -14,7 +14,7 @@ jobs:
   build-and-test:
     name: macOS & iOS Build, Eval Dry-Run, E2E & CUJ Snapshots
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -38,6 +38,9 @@ jobs:
 
       - name: Run Native Swift Adaptive Vocabulary Personalization Eval (Git LFS Public Datasets)
         run: swift run -c release SmallDiffEval --vocab-eval --dataset-dir Evals/datasets/vocab_personalization
+
+      - name: Run End-to-End Real-Audio Apple SpeechAnalyzer ASR Eval (AISHELL-1 ZH + LibriSpeech EN)
+        run: swift run -c release SmallDiffEval --apple-asr-eval --asr-dataset-dir Evals/datasets/asr_audio_eval --dataset-dir Evals/datasets/vocab_personalization
 
       - name: Install XcodeGen
         run: |

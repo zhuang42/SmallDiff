@@ -1,6 +1,6 @@
+#if canImport(Speech) && canImport(AVFoundation)
 @preconcurrency import AVFoundation
 import Foundation
-import SmallDiffCore
 import Speech
 
 /// Shared Apple On-Device `VoiceDictationSession` for macOS 26+ and iOS 26+.
@@ -10,8 +10,9 @@ import Speech
 /// or `SpeechTranscriber` fallback paths).
 ///
 /// Consumes the exact same 16 kHz mono little-endian PCM16 chunks as `GeminiLiveDictationSession`,
-/// keeping macOS and iOS recorders completely decoupled from backend speech frameworks.
-actor AppleOnDeviceDictationSession: VoiceDictationSession {
+/// keeping macOS, iOS, and `SmallDiffEval` on a single production implementation.
+@available(macOS 26.0, iOS 26.0, *)
+public actor AppleOnDeviceDictationSession: VoiceDictationSession {
     private let request: VoiceDictationRequest
 
     private var analyzer: SpeechAnalyzer?
@@ -28,12 +29,12 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
     private var totalSampleCount: Int = 0
     private var isCancelled = false
 
-    init(request: VoiceDictationRequest) {
+    public init(request: VoiceDictationRequest) {
         self.request = request
         self.resolvedLocaleID = request.locale
     }
 
-    static func makeProvider(
+    public static func makeProvider(
         cloudClient: any VoiceTranscriptionClient = CloudVoiceClient()
     ) -> DefaultVoiceDictationProvider {
         DefaultVoiceDictationProvider(
@@ -44,7 +45,7 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
         )
     }
 
-    func start(onEvent: @escaping @Sendable (VoiceStreamEvent) -> Void) async throws {
+    public func start(onEvent: @escaping @Sendable (VoiceStreamEvent) -> Void) async throws {
         guard !isCancelled else { throw VoiceError.cancelled }
 
         let requestedLocale = Locale(identifier: request.locale)
@@ -89,7 +90,7 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
         if !localHints.isEmpty {
             let analysisContext = AnalysisContext()
             analysisContext.contextualStrings[.general] = localHints
-            try? await analyzer.setContext(analysisContext)
+            try await analyzer.setContext(analysisContext)
         }
 
         try await analyzer.prepareToAnalyze(in: bestFormat)
@@ -128,7 +129,7 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
         onEvent(.connected)
     }
 
-    func feedPCM16(_ pcmData: Data) async {
+    public func feedPCM16(_ pcmData: Data) async {
         guard !isCancelled,
               !pcmData.isEmpty,
               let continuation = inputContinuation,
@@ -160,7 +161,7 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
         continuation.yield(AnalyzerInput(buffer: readyBuffer))
     }
 
-    func finish(audioDurationSeconds: Double) async throws -> VoiceTranscriptionResult {
+    public func finish(audioDurationSeconds: Double) async throws -> VoiceTranscriptionResult {
         guard !isCancelled else { throw VoiceError.cancelled }
 
         inputContinuation?.finish()
@@ -193,7 +194,7 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
         )
     }
 
-    func cancel() async {
+    public func cancel() async {
         isCancelled = true
         inputContinuation?.finish()
         inputContinuation = nil
@@ -310,3 +311,4 @@ actor AppleOnDeviceDictationSession: VoiceDictationSession {
         }
     }
 }
+#endif

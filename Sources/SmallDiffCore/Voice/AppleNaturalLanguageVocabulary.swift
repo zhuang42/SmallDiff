@@ -1,15 +1,15 @@
+#if canImport(NaturalLanguage)
 import Foundation
 import NaturalLanguage
-import SmallDiffCore
 
-/// Shared on-device Apple `NaturalLanguage` helpers used by both macOS and iOS SayKey:
+/// Shared on-device Apple `NaturalLanguage` helpers used by macOS, iOS, and `SmallDiffEval`:
 /// - `NLTagger(.nameType)` extracts English + Chinese proper nouns (people, orgs, places) locally in ~1–2ms
 ///   without brittle hand-crafted regex or stopword dictionaries.
 /// - `NLTokenizer(.word)` segments English + Chinese utterances cleanly for `PostDictationEditLearner`.
-enum AppleNaturalLanguageVocabulary {
+public enum AppleNaturalLanguageVocabulary {
     /// Extracts privacy-scrubbed proper nouns + code identifiers from raw text in RAM.
     /// The caller discards the raw text immediately after this call returns.
-    static func extractTerms(from rawText: String, limit: Int = 120) -> [String] {
+    public static func extractTerms(from rawText: String, limit: Int = 120) -> [String] {
         guard !rawText.isEmpty, limit > 0 else { return [] }
         let bounded = rawText.count > 6_000 ? String(rawText.prefix(6_000)) : rawText
         let entities = extractNamedEntities(from: bounded, limit: min(limit, 80))
@@ -22,7 +22,7 @@ enum AppleNaturalLanguageVocabulary {
 
     /// Runs Apple's built-in on-device NER (`NLTagger(.nameType)`) to identify people, organizations,
     /// and places across English and Chinese (e.g. "Antigravity", "蓝舟", "Kubernetes", "Vancouver").
-    static func extractNamedEntities(from text: String, limit: Int = 80) -> [String] {
+    public static func extractNamedEntities(from text: String, limit: Int = 80) -> [String] {
         guard !text.isEmpty, limit > 0 else { return [] }
 
         let tagger = NLTagger(tagSchemes: [.nameType])
@@ -52,7 +52,7 @@ enum AppleNaturalLanguageVocabulary {
     }
 
     /// Language-aware word segmentation via Apple's native `NLTokenizer(unit: .word)` (EN + ZH).
-    static func tokenizeWords(_ text: String) -> [String] {
+    public static func tokenizeWords(_ text: String) -> [String] {
         guard !text.isEmpty else { return [] }
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = text
@@ -67,3 +67,4 @@ enum AppleNaturalLanguageVocabulary {
         return tokens
     }
 }
+#endif
