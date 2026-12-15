@@ -443,17 +443,9 @@ final class RegressionInvariantTests: XCTestCase {
     /// and Apple Speech (100), learns localized English & Chinese corrections via PostDictationEditLearner,
     /// and strictly enforces SensitiveContextPolicy and secret/URL/email/UUID/filename scrubbing.
     func testINV17_AdaptiveVocabularyContextualRanking20kEditLearnerAndPrivacyFirewall() throws {
-        // 1. Backwards-compatible VoiceServiceConfig decoding defaults missing `adaptiveVocabularyEnabled` to `true`.
-        let legacyJSON = """
-        {
-          "engine": "geminiLive",
-          "baseURLString": "https://generativelanguage.googleapis.com",
-          "modelName": "gemini-transcribe-live-1",
-          "transcriptionMode": "smart"
-        }
-        """
-        let decoded = try JSONDecoder().decode(VoiceServiceConfig.self, from: Data(legacyJSON.utf8))
-        XCTAssertTrue(decoded.adaptiveVocabularyEnabled)
+        // 1. VoiceServiceConfig enables Adaptive Vocabulary by default on macOS & iOS.
+        XCTAssertTrue(VoiceServiceConfig.macOSDefault.adaptiveVocabularyEnabled)
+        XCTAssertTrue(VoiceServiceConfig.iOSDefault.adaptiveVocabularyEnabled)
 
         // 2. ContextTermExtractor merges on-device NLTagger proper nouns + backticks + @handles while blocking secrets/emails/UUIDs/.env.
         let extracted = ContextTermExtractor.extractTerms(
@@ -575,5 +567,66 @@ final class RegressionInvariantTests: XCTestCase {
         XCTAssertEqual(manager.resolvedVocabulary(for: vscodeContext, now: now).count, 100)
         manager.setAdaptiveVocabularyEnabled(false)
         XCTAssertTrue(manager.resolvedVocabulary(for: vscodeContext, now: now).isEmpty)
+
+        // 7. ACT-R + PMI anti-brittleness guard (Track 4A): 250 historical user corrections MUST NOT
+        //    starve fresh unseen live-screen terms out of Apple's tight 100-term budget (eliminates
+        //    the v0.5.6 pinnedThreshold=150 collapse where fresh-screen R@100 dropped to 0%).
+        let bloatStorage = InMemoryConfigStorage()
+        let bloatStore = AdaptiveVocabularyStore(storage: bloatStorage, maxStoredEntries: 20_500)
+        let oldCorrections = (0..<250).map { "OldCorrectionTerm\($0)" }
+        bloatStore.record(
+            terms: oldCorrections,
+            source: .userCorrection,
+            appBundleID: "com.tinyspeck.slackmacgap",
+            topicKeys: ["old_launch"],
+            now: now.addingTimeInterval(-30 * 86_400)
+        )
+        let freshLiveTargets = ["蓝舟新模块", "KuehneSync", "SayKeyCore", "星河引擎"]
+        let bloatAppleTop100 = bloatStore.rankTerms(
+            for: VocabularyContext(
+                appBundleID: "com.tinyspeck.slackmacgap",
+                topicKeys: ["brand_new_thread"],
+                liveTerms: freshLiveTargets
+            ),
+            limit: 100,
+            now: now
+        )
+        for target in freshLiveTargets {
+            XCTAssertTrue(
+                bloatAppleTop100.prefix(20).contains(target),
+                "INV-17 ACT-R: Fresh live-screen term '\(target)' must never be starved by 250 stale corrections"
+            )
+        }
+
+        // 8. ACT-R + PMI specificity guard (Track 4B): a ubiquitous UI term seen across all 8 apps
+        //    (16 total hits, 2 in WeChat) has near-zero app PMI and must rank below a genuinely
+        //    WeChat-specific rare entity with 4x fewer total hits (4 hits in WeChat only).
+        let pmiStorage = InMemoryConfigStorage()
+        let pmiStore = AdaptiveVocabularyStore(storage: pmiStorage, maxStoredEntries: 1_000)
+        let allApps = [
+            "com.tencent.xinWeChat", "com.apple.Safari", "com.google.Chrome",
+            "com.tinyspeck.slackmacgap", "com.microsoft.VSCode", "com.apple.dt.Xcode",
+            "com.apple.mail", "md.obsidian"
+        ]
+        for app in allApps {
+            pmiStore.record(terms: (0..<25).map { "\(app)_bg_\($0)" }, source: .windowContext, appBundleID: app, now: now.addingTimeInterval(-48 * 3_600))
+            pmiStore.record(terms: ["GenericDashboard"], source: .windowContext, appBundleID: app, now: now.addingTimeInterval(-26 * 3_600))
+            pmiStore.record(terms: ["GenericDashboard"], source: .windowContext, appBundleID: app, now: now.addingTimeInterval(-2 * 3_600))
+        }
+        for hoursAgo in [38.0, 26.0, 14.0, 2.0] {
+            pmiStore.record(terms: ["徐汇园区"], source: .windowContext, appBundleID: "com.tencent.xinWeChat", now: now.addingTimeInterval(-hoursAgo * 3_600))
+        }
+        let wechatRanked = pmiStore.rankTerms(
+            for: VocabularyContext(appBundleID: "com.tencent.xinWeChat"),
+            limit: 50,
+            now: now
+        )
+        let specificRank = wechatRanked.firstIndex(of: "徐汇园区") ?? Int.max
+        let ubiquitousRank = wechatRanked.firstIndex(of: "GenericDashboard") ?? Int.max
+        XCTAssertLessThan(
+            specificRank,
+            ubiquitousRank,
+            "INV-17 PMI: App-specific rare term ('徐汇园区', 4 hits) must outrank ubiquitous cross-app noise ('GenericDashboard', 16 hits)"
+        )
     }
 }

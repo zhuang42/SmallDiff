@@ -216,29 +216,8 @@ public final class VoiceConfigManager: @unchecked Sendable {
         let effectiveLimit = limit ?? (config.engine.isGoogleGemini ? 1_000 : 100)
         guard effectiveLimit > 0 else { return [] }
 
-        var merged: [String] = []
-        var seen = Set<String>()
-
-        func appendIfNew(_ raw: String) {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, merged.count < effectiveLimit else { return }
-            if seen.insert(trimmed.lowercased()).inserted {
-                merged.append(trimmed)
-            }
-        }
-
-        if config.adaptiveVocabularyEnabled {
-            for term in adaptiveVocabulary.rankTerms(for: context, limit: effectiveLimit, now: now) {
-                appendIfNew(term)
-            }
-        }
-
-        // Preserve backwards compatibility for any legacy manually-added lexicon entries.
-        for entry in config.lexicon where entry.allowCloud {
-            appendIfNew(entry.canonical)
-        }
-
-        return merged
+        guard config.adaptiveVocabularyEnabled else { return [] }
+        return adaptiveVocabulary.rankTerms(for: context, limit: effectiveLimit, now: now)
     }
 
     public func setAdaptiveVocabularyEnabled(_ enabled: Bool) {
@@ -254,14 +233,7 @@ public final class VoiceConfigManager: @unchecked Sendable {
 
     public func clearAdaptiveVocabulary() {
         adaptiveVocabulary.clear()
-        var updated = activeConfig
-        if !updated.lexicon.isEmpty {
-            updated.lexicon = []
-            try? save(config: updated)
-        }
     }
-
-    // MARK: - Legacy Personal Lexicon Helpers
 
     public func addLexiconTerm(_ canonical: String, aliases: [String] = [], allowCloud: Bool = true) {
         let trimmed = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -279,26 +251,6 @@ public final class VoiceConfigManager: @unchecked Sendable {
                 at: 0
             )
         }
-        try? save(config: updated)
-    }
-
-    public func removeLexiconTerm(id: UUID) {
-        var updated = activeConfig
-        updated.lexicon.removeAll { $0.id == id }
-        try? save(config: updated)
-    }
-
-    public func toggleLexiconCloud(id: UUID) {
-        var updated = activeConfig
-        guard let idx = updated.lexicon.firstIndex(where: { $0.id == id }) else { return }
-        updated.lexicon[idx].allowCloud.toggle()
-        try? save(config: updated)
-    }
-
-    public func installStarterLexiconIfEmpty() {
-        var updated = activeConfig
-        guard updated.lexicon.isEmpty else { return }
-        updated.lexicon = VoiceLexiconEntry.starterSamples
         try? save(config: updated)
     }
 

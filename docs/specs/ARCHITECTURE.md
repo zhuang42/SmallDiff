@@ -80,8 +80,20 @@ SmallDiff/
 - **Decision**: Decouple all macOS and iOS audio capture/HUD code from concrete speech engines behind one minimal `VoiceDictationSession` protocol (`start(onEvent:)` -> `feedPCM16(_:)` -> `finish(audioDurationSeconds:)` / `cancel()`).
 - **Active Engines**:
   1. `GeminiLiveDictationSession` (`gemini-transcribe-live-1` WebSocket — exact Antigravity Voice Dictation engine, zero hidden batch fallback).
-  2. `AppleOnDeviceDictationSession` (`Apple/SharedVoice/`, shared by `SmallDiffMac` + `SmallDiffiOS` and excluded from `SmallDiffKeyboard`): uses Apple's `SpeechAnalyzer` + `SpeechTranscriber` on macOS/iOS 26+ and `SFSpeechRecognizer(requiresOnDeviceRecognition = true)` on macOS 14–25 / iOS 18–25.
-  3. `BatchCloudDictationSession` remains in `SmallDiffCore` so legacy saved configs continue to work without breaking existing implementations, and future cloud providers (e.g., OpenAI Realtime) can drop in as another `VoiceDictationSession` adapter.
+  2. `AppleOnDeviceDictationSession` (`Apple/SharedVoice/`, shared by `SmallDiffMac` + `SmallDiffiOS` and excluded from `SmallDiffKeyboard`): targets macOS 26+ / iOS 26+ Apple `SpeechAnalyzer` + `DictationTranscriber` with `AnalysisContext.contextualStrings` biasing (zero legacy `SFSpeechRecognizer` or `SpeechTranscriber` fallback).
 - **macOS Single-Key Push-to-Talk & Context Grounding**:
-  - `PushToTalkStateMachine` + passive `NSEvent` `.flagsChanged` / `.keyDown` monitors drive `Hold Right ⌥` (`keyCode == 61`) and `Hold Fn` (`keyCode == 63`) without blocking system keystrokes.
-  - `AXSelectionMonitor.probeVoiceContextSnippetSync()` reads only the frontmost window title and bounded ±200 chars around the caret in non-secure editable inputs; `ContextTermExtractor` strips URLs, emails, and secret prefixes locally so only technical identifiers reach `custom_vocabulary`.
+  - `PushToTalkStateMachine` + passive `NSEvent` `.flagsChanged` / `.keyDown` monitors drive `Hold Right ⌥` (`keyCode == 61`) without blocking system keystrokes.
+  - Bounded (`≤ 35ms`, `≤ 140` AX nodes) macOS window context harvesting + on-device `NLTagger(.nameType)` + `ContextTermExtractor` distill only short proper nouns, filenames, and technical identifiers in RAM (zero screenshots, strict `SensitiveContextPolicy` firewall).
+
+### ADR-07: Ablation-Validated ACT-R + PMI Adaptive Vocabulary Ranking (`SmallDiffEval --vocab-eval`)
+- **Decision**: Replace hand-tuned additive weights (`+200 / +120 / +45*log2 / +60*log2` + `pinnedThreshold = 150`) in `AdaptiveVocabularyStore` with a parameter-minimal **ACT-R + PMI** activation model operating in a single natural-log (nats) information scale, validated by a full 4-dataset additive + leave-one-out ablation before shipping:
+  $$A(w \mid C, t) = B(w, t) + S_{\text{live}}(w \mid L) + S_{\text{app}}(w \mid a) + S_{\text{topic}}(w \mid T) + S_{\text{corr}}(w)$$
+  - **`B(w, t)`**: Anderson (2004) / Petrov (2006) / Kowald (2016) ACT-R power-law base-level learning ($d = 0.7$, 4 exact recent timestamps + power-law tail over `firstSeenAt ... lastSeenAt`).
+  - **`S_app`, `S_topic`**: Smoothed Positive Pointwise Mutual Information (`ln(P(w|c) / P(w))`, $\alpha = 5$; `<0.06%` variance across $\alpha \in [1, 20]$) computed in two O(N) passes.
+  - **`S_live`**: Shannon surprisal `ln(max(V, 1000, |L|+1) / max(|L|, 1))` — eliminates `pinnedThreshold` starvation under long-term correction accumulation.
+  - **`S_corr`**: Empirical Bayes Beta(1, 1) ASR-miss log-odds over baseline rare-entity WER (0.25), naturally decaying alongside `B(w, t)`.
+- **Git LFS Public Benchmark Suite & Native Swift CI Gate (`Evals/datasets/vocab_personalization/`)**:
+  - Checked into GitHub via Git LFS: **Rev Earnings-21 + ConEC real slides** (44 calls, 3,062 turns), **AISHELL-1 Chinese hotwords** (`SeACo-Paraformer`, 2,142 Mandarin utterances), **LibriSpeech `is21_deep_bias`** (5,559 utterances), and **30,000 real rare-word distractors**.
+  - Executed directly against production `SmallDiffCore.AdaptiveVocabularyStore` on every CI run via `swift run -c release SmallDiffEval --vocab-eval`.
+  - Every component proved positive leave-one-out gain (`-B`: `-6.21%`, `-S_topic`: `-4.03%`, `-S_app`: `-2.85%`, `-S_corr`: `-2.81%`, `-S_live`: `-19.5%` MRR & `100% -> 0%` on Stress 4A); controlled AISHELL-1 ZH edit-learning experiment proved `+5.83 pts` from edit recording and `+12.08 pts` total overall `R@100` with `S_corr`.
+

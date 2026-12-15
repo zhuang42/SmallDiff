@@ -97,6 +97,8 @@ private enum EvalTarget: Equatable {
 
 private struct CLIOptions {
     var datasetPath: String = "Evals/smalldiff_eval_v1.json"
+    var vocabDatasetDir: String = "Evals/datasets/vocab_personalization"
+    var vocabEval: Bool = false
     var targets: [EvalTarget] = []
     var ollamaURL: String = normalizeOllamaBaseURL(ProcessInfo.processInfo.environment["OLLAMA_HOST"])
     var openAIURL: String = ProcessInfo.processInfo.environment["OPENAI_BASE_URL"] ?? "https://api.openai.com/v1"
@@ -116,6 +118,10 @@ private func parseArgs(_ args: [String]) -> CLIOptions {
         switch arg {
         case "--dataset":
             if i + 1 < args.count { opts.datasetPath = args[i + 1]; i += 1 }
+        case "--dataset-dir":
+            if i + 1 < args.count { opts.vocabDatasetDir = args[i + 1]; i += 1 }
+        case "--vocab-eval":
+            opts.vocabEval = true
         case "--target":
             if i + 1 < args.count, let target = EvalTarget.parse(args[i + 1]) {
                 opts.targets.append(target)
@@ -155,21 +161,24 @@ private func parseArgs(_ args: [String]) -> CLIOptions {
 
 private func printUsage() {
     print("""
-    SmallDiffEval — Benchmark on-device & cloud models on English refinement quality & safety.
+    SmallDiffEval — Benchmark refinement quality & SayKey adaptive vocabulary personalization.
 
     Usage:
       swift run SmallDiffEval --dry-run [--dataset Evals/smalldiff_eval_v1.json]
+      swift run -c release SmallDiffEval --vocab-eval [--dataset-dir Evals/datasets/vocab_personalization]
       swift run SmallDiffEval --target apple --target ollama:gemma4:e4b --output eval_report.md
 
     Options:
-      --dataset <path>       Path to JSON eval dataset (default: Evals/smalldiff_eval_v1.json)
+      --vocab-eval           Run native Swift AdaptiveVocabularyStore eval on Git LFS public datasets
+      --dataset-dir <dir>    Directory of vocab personalization datasets (default: Evals/datasets/vocab_personalization)
+      --dataset <path>       Path to JSON refine eval dataset (default: Evals/smalldiff_eval_v1.json)
       --target <spec>        Repeatable target: 'apple', 'ollama:<model>', or 'openai:<model>'
       --ollama-url <url>     Ollama base URL (default: http://127.0.0.1:11434)
       --openai-url <url>     OpenAI-compatible base URL (default: https://api.openai.com/v1)
       --api-key <key>        API key for OpenAI-compatible target (or OPENAI_API_KEY env var)
       --output <file.md>     Write Markdown comparison report to path
       --json-output <file>   Write full JSON results to path
-      --limit <n>            Run only the first N cases
+      --limit <n>            Run only the first N cases / queries per track
       --timeout <seconds>    Per-request timeout in seconds (default: 30)
       --dry-run              Validate dataset integrity and run synthetic scorer self-check without calling models
     """)
@@ -179,6 +188,20 @@ private func printUsage() {
 struct SmallDiffEvalRunner {
     static func main() async {
         let opts = parseArgs(CommandLine.arguments)
+
+        if opts.vocabEval {
+            do {
+                try VocabPersonalizationEval.run(
+                    datasetDir: opts.vocabDatasetDir,
+                    maxQueriesPerTrack: opts.limit ?? 100
+                )
+            } catch {
+                fputs("Vocab personalization eval failed: \(error)\n", stderr)
+                exit(1)
+            }
+            return
+        }
+
         let datasetURL = URL(fileURLWithPath: opts.datasetPath)
 
         let dataset: EvalDataset
@@ -198,7 +221,7 @@ struct SmallDiffEvalRunner {
         }
 
         guard !opts.targets.isEmpty else {
-            fputs("No --target specified. Pass --dry-run or at least one --target (e.g. --target apple or --target ollama:gemma4:e4b).\n", stderr)
+            fputs("No --target specified. Pass --dry-run, --vocab-eval, or at least one --target (e.g. --target apple or --target ollama:gemma4:e4b).\n", stderr)
             exit(2)
         }
 

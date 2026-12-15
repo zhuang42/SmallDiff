@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Show toolchain versions
         run: |
@@ -33,6 +35,9 @@ jobs:
 
       - name: Verify SmallDiffEval CLI & 50-case dataset oracle
         run: swift run SmallDiffEval --dry-run --dataset Evals/smalldiff_eval_v1.json
+
+      - name: Run Native Swift Adaptive Vocabulary Personalization Eval (Git LFS Public Datasets)
+        run: swift run -c release SmallDiffEval --vocab-eval --dataset-dir Evals/datasets/vocab_personalization
 
       - name: Install XcodeGen
         run: |
