@@ -76,7 +76,7 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
     }
 
     public var supportsCustomKeywords: Bool {
-        self != .appleOnDevice
+        true
     }
 
     public var keyLabel: String {
@@ -234,7 +234,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
                 lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode
+                triggerMode: existing.triggerMode,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
             )
         case .geminiTranscribe1:
             return VoiceServiceConfig(
@@ -247,7 +248,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
                 lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode
+                triggerMode: existing.triggerMode,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
             )
         case .openAIGPTTranscribe:
             return VoiceServiceConfig(
@@ -260,7 +262,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
                 lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode
+                triggerMode: existing.triggerMode,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
             )
         case .groqWhisper:
             return VoiceServiceConfig(
@@ -273,7 +276,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
                 lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode
+                triggerMode: existing.triggerMode,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
             )
         case .appleOnDeviceOffline:
             return VoiceServiceConfig(
@@ -286,7 +290,8 @@ public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
                 autoShareToKeyboard: existing.autoShareToKeyboard,
                 timeoutSeconds: existing.timeoutSeconds,
                 lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode
+                triggerMode: existing.triggerMode,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
             )
         }
     }
@@ -303,6 +308,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     public var timeoutSeconds: TimeInterval
     public var lexicon: [VoiceLexiconEntry]
     public var triggerMode: VoiceTriggerMode
+    public var adaptiveVocabularyEnabled: Bool
 
     public init(
         engine: VoiceEngineKind = .geminiLive,
@@ -314,7 +320,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         autoShareToKeyboard: Bool = true,
         timeoutSeconds: TimeInterval = 25,
         lexicon: [VoiceLexiconEntry] = [],
-        triggerMode: VoiceTriggerMode = .holdRightOption
+        triggerMode: VoiceTriggerMode = .holdRightOption,
+        adaptiveVocabularyEnabled: Bool = true
     ) {
         self.engine = engine
         self.baseURLString = baseURLString
@@ -326,6 +333,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.lexicon = lexicon
         self.triggerMode = triggerMode
+        self.adaptiveVocabularyEnabled = adaptiveVocabularyEnabled
     }
 
     public static let iOSDefault = VoiceServiceConfig(
@@ -338,7 +346,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         autoShareToKeyboard: true,
         timeoutSeconds: 25,
         lexicon: [],
-        triggerMode: .toggleShortcutOnly
+        triggerMode: .toggleShortcutOnly,
+        adaptiveVocabularyEnabled: true
     )
 
     public static let macOSDefault = VoiceServiceConfig(
@@ -351,7 +360,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         autoShareToKeyboard: false,
         timeoutSeconds: 25,
         lexicon: [],
-        triggerMode: .holdRightOption
+        triggerMode: .holdRightOption,
+        adaptiveVocabularyEnabled: true
     )
 
     private enum CodingKeys: String, CodingKey {
@@ -365,6 +375,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         case timeoutSeconds
         case lexicon
         case triggerMode
+        case adaptiveVocabularyEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -379,6 +390,7 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 25
         self.lexicon = try container.decodeIfPresent([VoiceLexiconEntry].self, forKey: .lexicon) ?? []
         self.triggerMode = try container.decodeIfPresent(VoiceTriggerMode.self, forKey: .triggerMode) ?? .holdRightOption
+        self.adaptiveVocabularyEnabled = try container.decodeIfPresent(Bool.self, forKey: .adaptiveVocabularyEnabled) ?? true
     }
 
     public var normalizedBaseURL: URL? {
@@ -427,8 +439,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         return url
     }
 
-    /// Returns unique, non-empty canonical terms explicitly marked `allowCloud == true`,
-    /// optionally merged with high-signal local identifier context terms (0 extra token cost on Gemini).
+    /// Returns unique, non-empty biasing terms, placing context-ranked adaptive terms first
+    /// followed by any legacy manually-confirmed `lexicon` entries (`allowCloud == true`).
     public func cloudApprovedKeywords(mergingContextTerms contextTerms: [String] = [], limit: Int = 50) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -441,12 +453,12 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
             }
         }
 
-        for entry in lexicon where entry.allowCloud {
-            appendIfNew(entry.canonical)
-            if result.count >= limit { break }
-        }
         for term in contextTerms {
             appendIfNew(term)
+            if result.count >= limit { break }
+        }
+        for entry in lexicon where entry.allowCloud {
+            appendIfNew(entry.canonical)
             if result.count >= limit { break }
         }
         return result
@@ -485,72 +497,62 @@ public enum VoiceStreamEvent: Equatable, Sendable {
     case goAway(String?)
 }
 
-/// Privacy-safe local extractor for code identifiers, proper nouns, and technical acronyms
-/// to inject into Gemini's zero-cost `custom_vocabulary` list without ever transmitting surrounding prose,
-/// URLs, email addresses, or credential tokens.
+/// Privacy-safe local term extractor combining Apple `NLTagger(.nameType)` entities (on Apple platforms)
+/// with minimal structural code-identifier extraction (camelCase, snake_case, kebab-case, filenames,
+/// backticks, `@mentions`, technical acronyms). Never transmits surrounding prose, URLs, emails, or secrets.
 public enum ContextTermExtractor {
     private static let ignoredAcronyms: Set<String> = [
         "THE", "AND", "FOR", "NOT", "BUT", "YOU", "ARE", "THIS", "THAT", "WITH", "FROM", "HAVE", "ALL", "ONE"
     ]
 
     private static let secretPrefixes: [String] = [
-        "aiza", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "xox", "eyj", "akia", "ya29."
+        "aiza", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "xox", "eyj", "akia", "ya29.", "bearer"
     ]
 
-    public static func extractTerms(from text: String, limit: Int = 24) -> [String] {
-        guard !text.isEmpty, limit > 0 else { return [] }
+    /// Strict privacy & sanity firewall applied before any term is stored locally or sent as a biasing hint.
+    public static func isSafeVocabularyTerm(_ raw: String) -> Bool {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard token.count >= 2, token.count <= 48 else { return false }
+        if token.contains("\n") || token.contains("\r") || token.contains("\t") { return false }
 
-        // Phase 1: Drop whole whitespace-delimited chunks that look like URLs, emails, or secrets
-        // BEFORE splitting on punctuation so pieces of credentials/URLs/emails never leak through.
-        let safeChunks = text
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { chunk in
-                guard !chunk.isEmpty else { return false }
-                let lower = chunk.lowercased()
-                if lower.contains("://") || lower.hasPrefix("www.") || lower.contains("@") {
-                    return false
-                }
-                let trimmed = lower.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`()[]{}<>,;:"))
-                if secretPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
-                    return false
-                }
-                return true
-            }
-
-        let separators = CharacterSet.whitespacesAndNewlines
-            .union(CharacterSet(charactersIn: ",;:!?()[]{}<>\"'`~@#%^&*+=|/\\，。！？；：（）【】《》“”‘’、"))
-
-        var seen = Set<String>()
-        var terms: [String] = []
-
-        for chunk in safeChunks {
-            for raw in chunk.components(separatedBy: separators) {
-                let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
-                guard token.count >= 2, token.count <= 48 else { continue }
-                let lower = token.lowercased()
-                if secretPrefixes.contains(where: { lower.hasPrefix($0) }) { continue }
-                guard isHighSignalTerm(token) else { continue }
-
-                if seen.insert(lower).inserted {
-                    terms.append(token)
-                    if terms.count >= limit { return terms }
-                }
-            }
+        let lower = token.lowercased()
+        if lower.contains("://") || lower.hasPrefix("www.") || lower.contains("@") {
+            return false
         }
-        return terms
+        if secretPrefixes.contains(where: { lower.hasPrefix($0) }) {
+            return false
+        }
+        if SensitiveContextPolicy.isSensitiveFilename(token) {
+            return false
+        }
+        // Reject pure numbers / dates / phone-like strings
+        if token.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" || $0 == ":" || $0 == "/" || $0 == "+" || $0 == " " }) {
+            return false
+        }
+        // Reject UUIDs (8-4-4-4-12 hex)
+        if token.count == 36, token.split(separator: "-").map(\.count) == [8, 4, 4, 4, 12],
+           token.allSatisfy({ $0 == "-" || $0.isHexDigit }) {
+            return false
+        }
+        // Reject long opaque hex hashes / tokens
+        if token.count >= 16, token.allSatisfy({ $0.isHexDigit }) {
+            return false
+        }
+        if token.count > 28, !token.contains(" "), !token.contains("_"), !token.contains("-"), !token.contains(".") {
+            return false
+        }
+        // Keep phrases short (1–4 words max) so both Gemini and Apple biasing stay crisp.
+        if token.split(whereSeparator: \.isWhitespace).count > 4 {
+            return false
+        }
+        return true
     }
 
-    private static func isHighSignalTerm(_ token: String) -> Bool {
-        // Reject pure numbers or URLs/secrets-like long hex/alphanumeric runs
-        if token.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" }) { return false }
-        if token.count > 24 && !token.contains("_") && !token.contains("-") && !token.contains(".") {
-            return false
-        }
-        if token.count >= 16 && token.allSatisfy({ $0.isHexDigit }) {
-            return false
-        }
+    /// Minimal structural check for programming identifiers & technical acronyms that `NLTagger` doesn't tag.
+    public static func isCodeOrAcronymToken(_ token: String) -> Bool {
+        guard isSafeVocabularyTerm(token), !token.contains(" ") else { return false }
 
-        // snake_case or kebab-case technical identifiers (e.g. retry_count, gemini-transcribe-live-1)
+        // snake_case or kebab-case (e.g. retry_count, gemini-transcribe-live-1)
         if token.contains("_") || (token.contains("-") && token.contains(where: \.isLetter)) {
             return true
         }
@@ -563,27 +565,104 @@ public enum ContextTermExtractor {
             }
         }
 
-        // camelCase or PascalCase (e.g. SmallDiff, QuickNote, iOS, macOS, voiceConfigManager)
+        // camelCase / PascalCase / mixed-case brand or symbol (e.g. SmallDiff, macOS, iOS, voiceConfigManager)
         let scalars = Array(token.unicodeScalars)
         let hasUpper = scalars.contains(where: { CharacterSet.uppercaseLetters.contains($0) })
         let hasLower = scalars.contains(where: { CharacterSet.lowercaseLetters.contains($0) })
         if hasUpper && hasLower {
-            // Check for internal uppercase letter (camelCase / PascalCase / iOS / macOS)
-            let tailHasUpper = scalars.dropFirst().contains(where: { CharacterSet.uppercaseLetters.contains($0) })
-            if tailHasUpper {
+            if scalars.dropFirst().contains(where: { CharacterSet.uppercaseLetters.contains($0) }) {
                 return true
             }
         }
 
-        // Technical uppercase acronyms (e.g. PR, API, HUD, ZDR, PCM, AX)
+        // Uppercase acronyms (e.g. PR, API, HUD, ZDR, PCM, AX)
         if hasUpper && !hasLower && token.count >= 2 && token.count <= 8 {
-            let lettersOnly = token.allSatisfy { $0.isLetter || $0.isNumber }
-            if lettersOnly && !ignoredAcronyms.contains(token) {
+            if token.allSatisfy({ $0.isLetter || $0.isNumber }) && !ignoredAcronyms.contains(token) {
                 return true
             }
         }
 
         return false
+    }
+
+    public static func extractTerms(
+        from text: String,
+        additionalProperNouns: [String] = [],
+        limit: Int = 120
+    ) -> [String] {
+        guard limit > 0 else { return [] }
+
+        var seen = Set<String>()
+        var terms: [String] = []
+
+        func appendIfSafe(_ raw: String) {
+            let trimmed = raw
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: ".-_\"'`()[]{}<>,;:!?，。！？；：（）【】《》“”‘’、"))
+            guard terms.count < limit, isSafeVocabularyTerm(trimmed) else { return }
+            if seen.insert(trimmed.lowercased()).inserted {
+                terms.append(trimmed)
+            }
+        }
+
+        // 1. On-device NLTagger(.nameType) entities (people, orgs, places in EN + ZH) take top priority.
+        for noun in additionalProperNouns {
+            appendIfSafe(noun)
+            if terms.count >= limit { return terms }
+        }
+
+        guard !text.isEmpty else { return terms }
+
+        // 2. Backticked inline code symbols (`SpeechAnalyzer`, `customVocabulary`)
+        let backtickParts = text.components(separatedBy: "`")
+        if backtickParts.count >= 3 {
+            for idx in stride(from: 1, to: backtickParts.count - 1, by: 2) {
+                let candidate = backtickParts[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.contains(" ") {
+                    appendIfSafe(candidate)
+                    if terms.count >= limit { return terms }
+                }
+            }
+        }
+
+        // 3. Drop whole whitespace-delimited chunks that look like URLs, emails, or secrets BEFORE splitting,
+        //    while safely allowing standalone `@mention` handles (starts with `@` and contains no second `@` or `.`).
+        let safeChunks = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .compactMap { chunk -> String? in
+                guard !chunk.isEmpty else { return nil }
+                let lower = chunk.lowercased()
+                if lower.contains("://") || lower.hasPrefix("www.") {
+                    return nil
+                }
+                let trimmed = lower.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`()[]{}<>,;:"))
+                if secretPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
+                    return nil
+                }
+                if chunk.contains("@") {
+                    // Only allow standalone @handle mentions (never email addresses like alice@example.com).
+                    let stripped = chunk.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`()[]{}<>,;:!?，。"))
+                    if stripped.hasPrefix("@") && !stripped.dropFirst().contains("@") && !stripped.contains(".") {
+                        let handle = String(stripped.dropFirst())
+                        appendIfSafe(handle)
+                    }
+                    return nil
+                }
+                return chunk
+            }
+
+        let separators = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: ",;:!?()[]{}<>\"'`~@#%^&*+=|/\\，。！？；：（）【】《》“”‘’、"))
+
+        for chunk in safeChunks {
+            for raw in chunk.components(separatedBy: separators) {
+                let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
+                guard isCodeOrAcronymToken(token) else { continue }
+                appendIfSafe(token)
+                if terms.count >= limit { return terms }
+            }
+        }
+        return terms
     }
 }
 

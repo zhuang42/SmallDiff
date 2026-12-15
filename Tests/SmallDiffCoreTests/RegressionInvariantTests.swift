@@ -437,4 +437,143 @@ final class RegressionInvariantTests: XCTestCase {
         }
         XCTAssertEqual(batchSpy.transcribeCalls, 0, "INV-16 VIOLATION: Gemini Live must NEVER silently fall back to batch HTTP")
     }
+
+    /// INV-17: Self-managed local Adaptive Vocabulary ranks smoothly across 20,000+ terms by
+    /// live-screen overlap + user corrections + app/topic affinity + frecency for both Google Gemini (1,000)
+    /// and Apple Speech (100), learns localized English & Chinese corrections via PostDictationEditLearner,
+    /// and strictly enforces SensitiveContextPolicy and secret/URL/email/UUID/filename scrubbing.
+    func testINV17_AdaptiveVocabularyContextualRanking20kEditLearnerAndPrivacyFirewall() throws {
+        // 1. Backwards-compatible VoiceServiceConfig decoding defaults missing `adaptiveVocabularyEnabled` to `true`.
+        let legacyJSON = """
+        {
+          "engine": "geminiLive",
+          "baseURLString": "https://generativelanguage.googleapis.com",
+          "modelName": "gemini-transcribe-live-1",
+          "transcriptionMode": "smart"
+        }
+        """
+        let decoded = try JSONDecoder().decode(VoiceServiceConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(decoded.adaptiveVocabularyEnabled)
+
+        // 2. ContextTermExtractor merges on-device NLTagger proper nouns + backticks + @handles while blocking secrets/emails/UUIDs/.env.
+        let extracted = ContextTermExtractor.extractTerms(
+            from: "Review `SpeechAnalyzer` with @lanzhou before emailing bob@example.com or reading .env 550e8400-e29b-41d4-a716-446655440000 AIzaSecret999",
+            additionalProperNouns: ["Antigravity", "蓝舟", "Kubernetes", "alice@example.com"]
+        )
+        XCTAssertTrue(extracted.contains("Antigravity"))
+        XCTAssertTrue(extracted.contains("蓝舟"))
+        XCTAssertTrue(extracted.contains("Kubernetes"))
+        XCTAssertTrue(extracted.contains("SpeechAnalyzer"))
+        XCTAssertTrue(extracted.contains("lanzhou"))
+        XCTAssertFalse(extracted.contains(where: { $0.contains("@") || $0.lowercased().contains("bob") || $0.lowercased().contains("alice") }))
+        XCTAssertFalse(extracted.contains(where: { $0.lowercased().contains(".env") || $0.hasPrefix("AIza") }))
+        XCTAssertFalse(extracted.contains("550e8400-e29b-41d4-a716-446655440000"))
+
+        // 3. SensitiveContextPolicy strictly excludes password managers, private browsing, banking titles, and secret files.
+        XCTAssertTrue(SensitiveContextPolicy.shouldSkipContextHarvest(bundleID: "com.1password.1password", windowTitle: "Vault"))
+        XCTAssertTrue(SensitiveContextPolicy.shouldSkipContextHarvest(bundleID: "com.apple.Passwords", windowTitle: "Passwords"))
+        XCTAssertTrue(SensitiveContextPolicy.shouldSkipContextHarvest(bundleID: "com.google.Chrome", windowTitle: "Chase Online Banking — Incognito"))
+        XCTAssertFalse(SensitiveContextPolicy.shouldSkipContextHarvest(bundleID: "com.microsoft.VSCode", windowTitle: "AdaptiveVocabulary.swift — SmallDiff"))
+        XCTAssertTrue(SensitiveContextPolicy.isSensitiveFilename(".env.local"))
+        XCTAssertTrue(SensitiveContextPolicy.isSensitiveFilename("id_ed25519"))
+        XCTAssertTrue(SensitiveContextPolicy.isSensitiveFilename("credentials.json"))
+        XCTAssertFalse(SensitiveContextPolicy.isSensitiveFilename("AdaptiveVocabulary.swift"))
+
+        // 4. PostDictationEditLearner extracts English spacing/casing fixes and CJK word corrections (simulating NLTokenizer).
+        let enFix = PostDictationEditLearner.extractCorrectedTerms(
+            insertedText: "Open Say Key on Mac OS right now",
+            updatedFieldText: "Open SayKey on macOS right now"
+        )
+        XCTAssertTrue(enFix.contains("SayKey"))
+        XCTAssertTrue(enFix.contains("macOS"))
+
+        let zhFix = PostDictationEditLearner.extractCorrectedTerms(
+            insertedText: "明天跟蓝周讨论一下方案",
+            updatedFieldText: "明天跟蓝舟讨论一下方案",
+            tokenize: { text in
+                if text.contains("蓝周") { return ["明天", "跟", "蓝周", "讨论", "一下", "方案"] }
+                return ["明天", "跟", "蓝舟", "讨论", "一下", "方案"]
+            }
+        )
+        XCTAssertEqual(zhFix, ["蓝舟"])
+
+        // Unrelated full-field rewrite or secret paste learns nothing.
+        XCTAssertTrue(PostDictationEditLearner.extractCorrectedTerms(
+            insertedText: "Hello team let us meet tomorrow",
+            updatedFieldText: "Completely different paragraph pasted from browser"
+        ).isEmpty)
+        XCTAssertTrue(PostDictationEditLearner.extractCorrectedTerms(
+            insertedText: "Use key placeholder",
+            updatedFieldText: "Use key AIzaFakeSecretToken123456"
+        ).isEmpty)
+
+        // 5. 20,000-entry contextual-frecency ranking test for BOTH Google Gemini (1,000) and Apple Speech (100).
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let storage = InMemoryConfigStorage()
+        let store = AdaptiveVocabularyStore(storage: storage, maxStoredEntries: 20_500)
+
+        let bulkTerms = (0..<20_000).map { "GenericTerm\($0)" }
+        store.record(
+            terms: bulkTerms,
+            source: .windowContext,
+            appBundleID: "com.apple.Safari",
+            topicKeys: ["browsing"],
+            now: now.addingTimeInterval(-3 * 86_400)
+        )
+        store.record(
+            terms: ["DictationTranscriber", "SmallDiffCore"],
+            source: .userCorrection,
+            appBundleID: "com.microsoft.VSCode",
+            topicKeys: ["smalldiff"],
+            now: now.addingTimeInterval(-3_600)
+        )
+        store.record(
+            terms: ["蓝舟", "温哥华"],
+            source: .userCorrection,
+            appBundleID: "com.tencent.xinWeChat",
+            topicKeys: ["family"],
+            now: now.addingTimeInterval(-3_600)
+        )
+        // Old single-hit ephemeral window term (>14 days old) should be pruned cleanly.
+        store.record(
+            terms: ["StaleOneOffTerm"],
+            source: .windowContext,
+            appBundleID: "com.apple.Safari",
+            now: now.addingTimeInterval(-20 * 86_400)
+        )
+
+        // In VS Code on SmallDiff: code corrections + live screen terms beat WeChat terms and 20k Safari noise!
+        let vscodeContext = VocabularyContext(
+            appBundleID: "com.microsoft.VSCode",
+            topicKeys: ["smalldiff"],
+            liveTerms: ["AnalysisContext"]
+        )
+        let appleTop100 = store.rankTerms(for: vscodeContext, limit: 100, now: now)
+        let geminiTop1000 = store.rankTerms(for: vscodeContext, limit: 1_000, now: now)
+        XCTAssertEqual(appleTop100.count, 100)
+        XCTAssertEqual(geminiTop1000.count, 1_000)
+        XCTAssertTrue(appleTop100.prefix(5).contains("DictationTranscriber"))
+        XCTAssertTrue(appleTop100.prefix(5).contains("SmallDiffCore"))
+        XCTAssertTrue(appleTop100.prefix(10).contains("AnalysisContext"))
+        XCTAssertFalse(geminiTop1000.contains("StaleOneOffTerm"))
+
+        // Switch to WeChat: WeChat user corrections outrank VS Code terms inside Apple's tight 100-term budget!
+        let wechatContext = VocabularyContext(
+            appBundleID: "com.tencent.xinWeChat",
+            topicKeys: ["family"],
+            liveTerms: []
+        )
+        let wechatAppleTop100 = store.rankTerms(for: wechatContext, limit: 100, now: now)
+        let wechatIdx = wechatAppleTop100.firstIndex(of: "蓝舟") ?? Int.max
+        let vscodeIdx = wechatAppleTop100.firstIndex(of: "DictationTranscriber") ?? Int.max
+        XCTAssertLessThan(wechatIdx, vscodeIdx, "INV-17: App/topic affinity must prioritize WeChat terms over IDE terms when dictating in WeChat")
+
+        // 6. VoiceConfigManager resolves exact per-engine limits (1,000 for Gemini, 100 for Apple) and respects toggle.
+        let manager = VoiceConfigManager(storage: storage, secretStore: InMemorySecretStore(), defaultConfig: .macOSDefault)
+        XCTAssertEqual(manager.resolvedVocabulary(for: vscodeContext, now: now).count, 1_000)
+        try manager.save(config: VoiceServicePreset.appleOnDeviceOffline.config(preserving: .macOSDefault))
+        XCTAssertEqual(manager.resolvedVocabulary(for: vscodeContext, now: now).count, 100)
+        manager.setAdaptiveVocabularyEnabled(false)
+        XCTAssertTrue(manager.resolvedVocabulary(for: vscodeContext, now: now).isEmpty)
+    }
 }

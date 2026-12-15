@@ -92,21 +92,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         refineNowItem.isEnabled = coordinator.isAccessibilityTrusted && coordinator.isEnabled
         menu.addItem(refineNowItem)
 
-        let voiceTitle: String
-        switch coordinator.activeVoiceConfig.triggerMode {
-        case .holdRightOption:
-            voiceTitle = "SayKey Voice Dictate (Hold Right ⌥)"
-        case .holdFn:
-            voiceTitle = "SayKey Voice Dictate (Hold Fn)"
-        case .toggleShortcutOnly:
-            voiceTitle = "SayKey Voice Dictate / Edit"
-        }
         let voiceNowItem = NSMenuItem(
-            title: voiceTitle,
+            title: "SayKey Voice Dictate (Hold Right ⌥)",
             action: #selector(handleVoiceNow),
-            keyEquivalent: "v"
+            keyEquivalent: ""
         )
-        voiceNowItem.keyEquivalentModifierMask = [.option, .shift]
         voiceNowItem.target = self
         voiceNowItem.isEnabled = coordinator.isAccessibilityTrusted
         menu.addItem(voiceNowItem)

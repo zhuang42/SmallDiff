@@ -245,40 +245,27 @@ struct SmallDiffMainView: View {
         )
     }
 
-    private var voiceTriggerHint: String {
-        switch coordinator.activeVoiceConfig.triggerMode {
-        case .holdRightOption:
-            return "Hold to speak, release to insert"
-        case .holdFn:
-            return "Hold Fn to speak, release to insert"
-        case .toggleShortcutOnly:
-            return "Press to start and stop dictation"
-        }
-    }
-
     private var shortcutsCard: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("Voice Dictation")
                         .font(.subheadline.weight(.medium))
-                    Text(voiceTriggerHint)
+                    Text("Hold to speak, release to insert")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Picker("", selection: Binding(
-                    get: { coordinator.activeVoiceConfig.triggerMode },
-                    set: { coordinator.setVoiceTriggerMode($0) }
-                )) {
-                    ForEach(VoiceTriggerMode.allCases) { mode in
-                        Text(mode.shortKeyLabel).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 196)
+                Text("Right ⌥")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Color.secondary.opacity(0.15),
+                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control - 1, style: .continuous)
+                    )
             }
 
             Divider()

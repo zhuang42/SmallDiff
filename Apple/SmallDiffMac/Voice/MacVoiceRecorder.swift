@@ -81,7 +81,7 @@ final class MacVoiceRecorder {
     private var totalSampleCount: Int = 0
 
     private var currentSourceText: String?
-    private var pendingContextSnippet: String?
+    private var pendingVocabularyContext: VocabularyContext = VocabularyContext()
     private var currentContextTerms: [String] = []
     private var currentConfig: VoiceServiceConfig = .macOSDefault
     private var latestInterimText: String = ""
@@ -97,7 +97,10 @@ final class MacVoiceRecorder {
         self.dictationProvider = dictationProvider
     }
 
-    func requestConsentOrStart(sourceText: String?, contextSnippet: String? = nil) {
+    func requestConsentOrStart(
+        sourceText: String?,
+        vocabularyContext: VocabularyContext = VocabularyContext()
+    ) {
         voiceConfigManager.reloadFromStorage()
         let config = voiceConfigManager.activeConfig
         let effectiveSourceText = config.engine.supportsVoiceEditing ? sourceText : nil
@@ -105,8 +108,8 @@ final class MacVoiceRecorder {
         if config.engine.requiresNetwork && voiceConfigManager.requiresConsent(for: config),
            let origin = config.originKey {
             currentSourceText = effectiveSourceText
-            pendingContextSnippet = contextSnippet ?? sourceText
-            currentContextTerms = ContextTermExtractor.extractTerms(from: pendingContextSnippet ?? "")
+            pendingVocabularyContext = vocabularyContext
+            currentContextTerms = vocabularyContext.liveTerms
             hudState = .awaitingExternalConsent(
                 destination: config.displayDestination,
                 originKey: origin,
@@ -115,17 +118,20 @@ final class MacVoiceRecorder {
             return
         }
 
-        startRecording(sourceText: effectiveSourceText, contextSnippet: contextSnippet ?? sourceText)
+        startRecording(sourceText: effectiveSourceText, vocabularyContext: vocabularyContext)
     }
 
     func approveConsentAndStart() {
         guard case .awaitingExternalConsent(_, let originKey, let sourceText) = hudState else { return }
         voiceConfigManager.recordConsent(forOrigin: originKey)
-        let savedSnippet = pendingContextSnippet
-        startRecording(sourceText: sourceText, contextSnippet: savedSnippet)
+        let savedContext = pendingVocabularyContext
+        startRecording(sourceText: sourceText, vocabularyContext: savedContext)
     }
 
-    func startRecording(sourceText: String?, contextSnippet: String? = nil) {
+    func startRecording(
+        sourceText: String?,
+        vocabularyContext: VocabularyContext = VocabularyContext()
+    ) {
         voiceConfigManager.reloadFromStorage()
         let config = voiceConfigManager.activeConfig
         let apiKey = voiceConfigManager.effectiveAPIKey()
@@ -151,13 +157,33 @@ final class MacVoiceRecorder {
             }
         }
 
-        let extractedTerms = ContextTermExtractor.extractTerms(from: contextSnippet ?? sourceText ?? "")
+        var liveTerms = vocabularyContext.liveTerms
+        if let sourceText, !sourceText.isEmpty {
+            let sourceTerms = AppleNaturalLanguageVocabulary.extractTerms(from: sourceText, limit: 40)
+            liveTerms.insert(contentsOf: sourceTerms, at: 0)
+        }
+        let enrichedContext = VocabularyContext(
+            appBundleID: vocabularyContext.appBundleID,
+            topicKeys: vocabularyContext.topicKeys,
+            liveTerms: liveTerms
+        )
+
+        if config.adaptiveVocabularyEnabled && !liveTerms.isEmpty {
+            voiceConfigManager.recordAdaptiveTerms(
+                liveTerms,
+                source: .windowContext,
+                appBundleID: enrichedContext.appBundleID,
+                topicKeys: enrichedContext.topicKeys
+            )
+        }
+
+        let rankedTerms = voiceConfigManager.resolvedVocabulary(for: enrichedContext)
         let localeID = config.simplifiedChinesePreferred ? "zh-CN" : "en-US"
         let request = VoiceDictationRequest(
             config: config,
             apiKey: apiKey,
             sourceText: effectiveSourceText,
-            contextTerms: extractedTerms,
+            contextTerms: rankedTerms,
             locale: localeID
         )
 
@@ -176,8 +202,8 @@ final class MacVoiceRecorder {
         activeTurnID = turnID
         currentConfig = config
         currentSourceText = effectiveSourceText
-        pendingContextSnippet = contextSnippet ?? sourceText
-        currentContextTerms = extractedTerms
+        pendingVocabularyContext = enrichedContext
+        currentContextTerms = rankedTerms
         activeSession = session
         sessionStartError = nil
         latestInterimText = ""

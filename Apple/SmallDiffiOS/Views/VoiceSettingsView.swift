@@ -3,7 +3,7 @@ import SmallDiffCore
 
 /// Distilled iOS SayKey Voice settings screen.
 /// Uses a single 2-engine segmented picker (`Gemini Live` | `Apple On-Device`), 1 API key field,
-/// a dedicated Custom Vocabulary sub-screen, and a collapsed Advanced disclosure.
+/// and a collapsed Advanced disclosure containing Adaptive Vocabulary (with inspectable learned terms).
 struct VoiceSettingsView: View {
     let voiceConfigManager: VoiceConfigManager
     let refineConfigManager: ServiceConfigManager
@@ -13,8 +13,9 @@ struct VoiceSettingsView: View {
     @State private var modelName: String
     @State private var transcriptionMode: VoiceTranscriptionMode
     @State private var simplifiedChinesePreferred: Bool
+    @State private var adaptiveVocabularyEnabled: Bool
     @State private var apiKey: String
-    @State private var lexicon: [VoiceLexiconEntry]
+    @State private var learnedEntries: [AdaptiveVocabEntry]
 
     @State private var showAdvanced = false
     @State private var isTesting = false
@@ -30,8 +31,9 @@ struct VoiceSettingsView: View {
         _modelName = State(initialValue: active.modelName)
         _transcriptionMode = State(initialValue: active.transcriptionMode)
         _simplifiedChinesePreferred = State(initialValue: active.simplifiedChinesePreferred)
+        _adaptiveVocabularyEnabled = State(initialValue: active.adaptiveVocabularyEnabled)
         _apiKey = State(initialValue: voiceConfigManager.readDedicatedVoiceAPIKey() ?? "")
-        _lexicon = State(initialValue: active.lexicon)
+        _learnedEntries = State(initialValue: voiceConfigManager.adaptiveVocabulary.allEntries())
     }
 
     var body: some View {
@@ -63,7 +65,7 @@ struct VoiceSettingsView: View {
                 if engine.requiresNetwork {
                     Text("Real-time mixed ZH+EN captions and single-pass voice editing. Automatically shares your Gemini key with English Refine.")
                 } else {
-                    Text("100% offline via Apple SpeechAnalyzer / Speech. Audio never leaves your iPhone.")
+                    Text("100% offline via Apple Dictation / Speech. Audio never leaves your iPhone.")
                 }
             }
 
@@ -91,13 +93,24 @@ struct VoiceSettingsView: View {
             }
 
             Section {
-                NavigationLink {
-                    IOSLexiconView(voiceConfigManager: voiceConfigManager, lexicon: $lexicon)
-                } label: {
-                    LabeledContent("Custom Vocabulary", value: lexicon.isEmpty ? "None" : "\(lexicon.count)")
-                }
-
                 DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                    Toggle("Adaptive Vocabulary", isOn: $adaptiveVocabularyEnabled)
+                        .onChange(of: adaptiveVocabularyEnabled) { _, newValue in
+                            voiceConfigManager.setAdaptiveVocabularyEnabled(newValue)
+                        }
+
+                    NavigationLink {
+                        IOSLearnedVocabularyView(
+                            voiceConfigManager: voiceConfigManager,
+                            entries: $learnedEntries
+                        )
+                    } label: {
+                        LabeledContent(
+                            "Learned Terms",
+                            value: learnedEntries.isEmpty ? "Auto" : "Auto · \(learnedEntries.count)"
+                        )
+                    }
+
                     if engine.supportsSmartMode {
                         Picker("Output Mode", selection: $transcriptionMode) {
                             ForEach(VoiceTranscriptionMode.allCases) { mode in
@@ -131,6 +144,9 @@ struct VoiceSettingsView: View {
         }
         .navigationTitle("SayKey Voice")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            learnedEntries = voiceConfigManager.adaptiveVocabulary.allEntries()
+        }
     }
 
     private func applyPreset(_ preset: VoiceServicePreset) {
@@ -152,7 +168,8 @@ struct VoiceSettingsView: View {
             reuseRefineAPIKey: true,
             autoShareToKeyboard: true,
             timeoutSeconds: 25,
-            lexicon: lexicon
+            lexicon: voiceConfigManager.activeConfig.lexicon,
+            adaptiveVocabularyEnabled: adaptiveVocabularyEnabled
         )
     }
 
@@ -184,74 +201,51 @@ struct VoiceSettingsView: View {
     }
 }
 
-// MARK: - Dedicated Custom Vocabulary Sub-screen
+// MARK: - Inspectable Learned Vocabulary Sub-screen
 
-private struct IOSLexiconView: View {
+private struct IOSLearnedVocabularyView: View {
     let voiceConfigManager: VoiceConfigManager
-    @Binding var lexicon: [VoiceLexiconEntry]
-    @State private var newTermCanonical = ""
+    @Binding var entries: [AdaptiveVocabEntry]
 
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 8) {
-                    TextField("Add name, project, or term (e.g. QuickNote)", text: $newTermCanonical)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit(addTerm)
-
-                    Button("Add", action: addTerm)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(newTermCanonical.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            } footer: {
-                Text("Up to 1,000 terms sent as zero-cost Gemini hints.")
-            }
-
-            Section {
-                if lexicon.isEmpty {
-                    Button {
-                        voiceConfigManager.installStarterLexiconIfEmpty()
-                        lexicon = voiceConfigManager.activeConfig.lexicon
-                    } label: {
-                        Label("Add Starter Tech Terms", systemImage: "sparkles")
-                    }
-                } else {
-                    ForEach(lexicon) { entry in
+        List {
+            if entries.isEmpty {
+                ContentUnavailableView(
+                    "No Learned Terms Yet",
+                    systemImage: "sparkles",
+                    description: Text("SayKey automatically learns names, projects, and technical terms locally as you dictate.")
+                )
+            } else {
+                Section {
+                    ForEach(entries) { entry in
                         HStack {
-                            Text(entry.canonical)
+                            Text(entry.term)
                                 .font(.body)
                             Spacer()
-                            Button {
-                                voiceConfigManager.toggleLexiconCloud(id: entry.id)
-                                lexicon = voiceConfigManager.activeConfig.lexicon
-                            } label: {
-                                Image(systemName: entry.allowCloud ? "icloud.fill" : "icloud.slash")
-                                    .foregroundStyle(entry.allowCloud ? Color.accentColor : Color.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(entry.allowCloud ? "Disable cloud hint" : "Enable cloud hint")
+                            Text(entry.source == .userCorrection ? "Corrected" : "Context")
+                                .font(.caption)
+                                .foregroundStyle(entry.source == .userCorrection ? Color.accentColor : Color.secondary)
                         }
                     }
                     .onDelete { offsets in
                         for index in offsets {
-                            voiceConfigManager.removeLexiconTerm(id: lexicon[index].id)
+                            voiceConfigManager.removeAdaptiveTerm(entries[index].term)
                         }
-                        lexicon = voiceConfigManager.activeConfig.lexicon
+                        entries = voiceConfigManager.adaptiveVocabulary.allEntries()
+                    }
+                } footer: {
+                    Text("Stored locally on device. Top relevant terms are automatically sent to Gemini (1,000) or Apple Speech (100).")
+                }
+
+                Section {
+                    Button("Clear All Learned Terms", role: .destructive) {
+                        voiceConfigManager.clearAdaptiveVocabulary()
+                        entries = []
                     }
                 }
             }
         }
-        .navigationTitle("Custom Vocabulary")
+        .navigationTitle("Learned Terms")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func addTerm() {
-        let trimmed = newTermCanonical.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        voiceConfigManager.addLexiconTerm(trimmed, allowCloud: true)
-        lexicon = voiceConfigManager.activeConfig.lexicon
-        newTermCanonical = ""
     }
 }

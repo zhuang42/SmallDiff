@@ -2,8 +2,8 @@ import SwiftUI
 import SmallDiffCore
 
 /// Distilled macOS SayKey Voice settings panel.
-/// Shows only the 2 focused engines + 1 API key field (when online), with Custom Vocabulary
-/// in a clean sheet and low-frequency knobs tucked inside Advanced.
+/// Shows only the 2 focused engines + 1 API key field (when online) + a collapsed Advanced disclosure
+/// containing Adaptive Vocabulary (with inspectable learned-terms sheet) and low-frequency knobs.
 struct MacVoiceSettingsView: View {
     let voiceConfigManager: VoiceConfigManager
     let refineConfigManager: ServiceConfigManager
@@ -14,10 +14,11 @@ struct MacVoiceSettingsView: View {
     @State private var modelName: String
     @State private var transcriptionMode: VoiceTranscriptionMode
     @State private var simplifiedChinesePreferred: Bool
+    @State private var adaptiveVocabularyEnabled: Bool
     @State private var dedicatedAPIKey: String
-    @State private var lexicon: [VoiceLexiconEntry]
+    @State private var learnedEntries: [AdaptiveVocabEntry]
 
-    @State private var showLexiconSheet = false
+    @State private var showLearnedSheet = false
     @State private var showAdvanced = false
     @State private var isTesting = false
     @State private var statusMessage: String?
@@ -40,8 +41,9 @@ struct MacVoiceSettingsView: View {
         _modelName = State(initialValue: active.modelName)
         _transcriptionMode = State(initialValue: active.transcriptionMode)
         _simplifiedChinesePreferred = State(initialValue: active.simplifiedChinesePreferred)
+        _adaptiveVocabularyEnabled = State(initialValue: active.adaptiveVocabularyEnabled)
         _dedicatedAPIKey = State(initialValue: voiceConfigManager.readDedicatedVoiceAPIKey() ?? "")
-        _lexicon = State(initialValue: active.lexicon)
+        _learnedEntries = State(initialValue: voiceConfigManager.adaptiveVocabulary.allEntries())
     }
 
     var body: some View {
@@ -50,7 +52,7 @@ struct MacVoiceSettingsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     enginePicker
                     credentialSection
-                    utilitySection
+                    advancedSection
 
                     if let statusMessage {
                         statusBanner(message: statusMessage, isError: isError)
@@ -80,10 +82,13 @@ struct MacVoiceSettingsView: View {
             .padding(.vertical, 10)
             .background(.bar)
         }
-        .sheet(isPresented: $showLexiconSheet) {
-            MacLexiconSheetView(
+        .onAppear {
+            learnedEntries = voiceConfigManager.adaptiveVocabulary.allEntries()
+        }
+        .sheet(isPresented: $showLearnedSheet) {
+            MacLearnedVocabularySheet(
                 voiceConfigManager: voiceConfigManager,
-                lexicon: $lexicon,
+                entries: $learnedEntries,
                 onUpdated: { onVoiceConfigUpdated?() }
             )
         }
@@ -170,7 +175,7 @@ struct MacVoiceSettingsView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 14))
                     .foregroundStyle(.green)
-                Text("100% offline via Apple SpeechAnalyzer / Speech. Audio never leaves your Mac.")
+                Text("100% offline via Apple Dictation / Speech. Audio never leaves your Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -188,97 +193,104 @@ struct MacVoiceSettingsView: View {
         }
     }
 
-    // MARK: - Progressive Disclosure (Custom Vocabulary Sheet + Advanced)
+    // MARK: - Progressive Disclosure (Collapsed Advanced)
 
-    private var utilitySection: some View {
-        VStack(spacing: 10) {
-            Button {
-                showLexiconSheet = true
-            } label: {
-                HStack {
-                    Text("Custom Vocabulary")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text(lexicon.isEmpty ? "None" : "\(lexicon.count) \(lexicon.count == 1 ? "term" : "terms")")
-                        .font(.caption)
+    private var advancedSection: some View {
+        DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("Adaptive Vocabulary")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Divider()
-
-            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if engine.supportsSmartMode {
-                        HStack {
-                            Text("Output Mode")
-                                .font(.caption.weight(.medium))
+                    Spacer()
+                    Button {
+                        learnedEntries = voiceConfigManager.adaptiveVocabulary.allEntries()
+                        showLearnedSheet = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Auto · \(learnedEntries.count) learned")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Spacer()
-                            Picker("", selection: $transcriptionMode) {
-                                ForEach(VoiceTranscriptionMode.allCases) { mode in
-                                    Text(mode.displayName).tag(mode)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 152)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.tertiary)
                         }
                     }
+                    .buttonStyle(.plain)
 
+                    Toggle("", isOn: $adaptiveVocabularyEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .onChange(of: adaptiveVocabularyEnabled) { _, newValue in
+                            voiceConfigManager.setAdaptiveVocabularyEnabled(newValue)
+                            onVoiceConfigUpdated?()
+                        }
+                }
+
+                if engine.supportsSmartMode {
                     HStack {
-                        Text("Simplified Chinese (简体中文)")
+                        Text("Output Mode")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Toggle("", isOn: $simplifiedChinesePreferred)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .labelsHidden()
-                    }
-
-                    if engine.requiresNetwork {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Endpoint URL")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("https://generativelanguage.googleapis.com", text: $baseURLString)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Model")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("gemini-transcribe-live-1", text: $modelName)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 184)
+                        Picker("", selection: $transcriptionMode) {
+                            ForEach(VoiceTranscriptionMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
                             }
                         }
-                    }
-
-                    HStack {
-                        Spacer()
-                        Button("Reset Cloud Consents", role: .destructive) {
-                            voiceConfigManager.resetConsents()
-                            refineConfigManager.resetConsents()
-                            isError = false
-                            statusMessage = "Cleared saved cloud approvals."
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 152)
                     }
                 }
-                .padding(.top, 8)
+
+                HStack {
+                    Text("Simplified Chinese (简体中文)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Toggle("", isOn: $simplifiedChinesePreferred)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                }
+
+                if engine.requiresNetwork {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Endpoint URL")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("https://generativelanguage.googleapis.com", text: $baseURLString)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Model")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("gemini-transcribe-live-1", text: $modelName)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 184)
+                        }
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Reset Cloud Consents", role: .destructive) {
+                        voiceConfigManager.resetConsents()
+                        refineConfigManager.resetConsents()
+                        isError = false
+                        statusMessage = "Cleared saved cloud approvals."
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
-            .font(.subheadline.weight(.medium))
+            .padding(.top, 8)
         }
+        .font(.subheadline.weight(.medium))
         .padding(13)
         .background(
             Color(nsColor: .controlBackgroundColor),
@@ -339,8 +351,9 @@ struct MacVoiceSettingsView: View {
             reuseRefineAPIKey: true,
             autoShareToKeyboard: true,
             timeoutSeconds: 25,
-            lexicon: lexicon,
-            triggerMode: voiceConfigManager.activeConfig.triggerMode
+            lexicon: voiceConfigManager.activeConfig.lexicon,
+            triggerMode: voiceConfigManager.activeConfig.triggerMode,
+            adaptiveVocabularyEnabled: adaptiveVocabularyEnabled
         )
     }
 
@@ -373,26 +386,35 @@ struct MacVoiceSettingsView: View {
     }
 }
 
-// MARK: - Custom Vocabulary Sheet
+// MARK: - Inspectable Learned Vocabulary Sheet
 
-private struct MacLexiconSheetView: View {
+private struct MacLearnedVocabularySheet: View {
     let voiceConfigManager: VoiceConfigManager
-    @Binding var lexicon: [VoiceLexiconEntry]
+    @Binding var entries: [AdaptiveVocabEntry]
     let onUpdated: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var newTermInput = ""
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Custom Vocabulary")
+                    Text("Adaptive Vocabulary")
                         .font(.headline)
-                    Text("Up to 1,000 terms at zero extra Gemini token cost.")
+                    Text("Learned locally from your active windows and corrections. Ranked per app for Gemini (1,000) & Apple (100).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 10)
+                if !entries.isEmpty {
+                    Button("Clear All", role: .destructive) {
+                        voiceConfigManager.clearAdaptiveVocabulary()
+                        entries = []
+                        onUpdated()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
                 Button("Done") { dismiss() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -402,70 +424,64 @@ private struct MacLexiconSheetView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    TextField("Add name, project, or term (e.g. SmallDiff, 蓝舟)…", text: $newTermInput)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(addTerm)
-                    Button("Add", action: addTerm)
-                        .buttonStyle(.bordered)
-                        .disabled(newTermInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if entries.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.secondary)
+                    Text("No learned terms yet")
+                        .font(.subheadline.weight(.medium))
+                    Text("SayKey automatically learns names, projects, and technical terms as you dictate or fix transcripts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 300)
                 }
-
-                if lexicon.isEmpty {
-                    VStack(spacing: 10) {
-                        Text("No custom terms yet.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Button("Add Starter Terms") {
-                            voiceConfigManager.installStarterLexiconIfEmpty()
-                            lexicon = voiceConfigManager.activeConfig.lexicon
-                            onUpdated()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], alignment: .leading, spacing: 8) {
-                            ForEach(lexicon) { entry in
-                                HStack(spacing: 6) {
-                                    Text(entry.canonical)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Button {
-                                        voiceConfigManager.removeLexiconTerm(id: entry.id)
-                                        lexicon = voiceConfigManager.activeConfig.lexicon
-                                        onUpdated()
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9.5, weight: .bold))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(20)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(entries) { entry in
+                            HStack(spacing: 8) {
+                                Text(entry.term)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(entry.source == .userCorrection ? "Corrected" : "Context")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(entry.source == .userCorrection ? Color.accentColor : Color.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        (entry.source == .userCorrection ? Color.accentColor : Color.secondary).opacity(0.12),
+                                        in: Capsule()
+                                    )
+                                Button {
+                                    voiceConfigManager.removeAdaptiveTerm(entry.term)
+                                    entries = voiceConfigManager.adaptiveVocabulary.allEntries()
+                                    onUpdated()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.primary.opacity(0.06), in: Capsule())
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove \(entry.term)")
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                Color(nsColor: .controlBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+                            )
                         }
                     }
+                    .padding(14)
                 }
             }
-            .padding(14)
         }
-        .frame(width: 440, height: 320)
+        .frame(width: 460, height: 340)
         .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private func addTerm() {
-        let trimmed = newTermInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        voiceConfigManager.addLexiconTerm(trimmed, allowCloud: true)
-        lexicon = voiceConfigManager.activeConfig.lexicon
-        newTermInput = ""
-        onUpdated()
     }
 }

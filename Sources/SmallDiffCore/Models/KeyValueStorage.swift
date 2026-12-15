@@ -7,6 +7,7 @@ public enum SmallDiffStorageKeys {
     public static let voiceServiceConfig = "smalldiff.voiceServiceConfig.v1"
     public static let consentedVoiceOrigins = "smalldiff.consentedVoiceOrigins.v1"
     public static let voiceAPIKeyAccount = "smalldiff.voiceApiKey.v1"
+    public static let adaptiveVocabulary = "smalldiff.adaptiveVocabulary.v1"
     public static let sharedAppGroupID = "group.com.smalldiff.shared"
     public static let sharedKeychainService = "com.smalldiff.shared.credentials"
 }

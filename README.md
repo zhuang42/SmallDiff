@@ -1,21 +1,19 @@
-# SmallDiff (v0.5.5)
+# SmallDiff (v0.5.6)
 
-Inline English refinement **and** real-time mixed Chinese + English voice dictation & single-pass voice editing for **macOS (14+)** and **iOS (18+)** — powered by a single **Google AI Studio (`GEMINI_API_KEY`)** key (plus 100% offline **Apple SpeechAnalyzer / SFSpeechRecognizer** voice dictation, Apple Intelligence On-Device Refine, and local Ollama).
+Inline English refinement **and** real-time mixed Chinese + English voice dictation & single-pass voice editing for **macOS (14+)** and **iOS (18+)** — powered by a single **Google AI Studio (`GEMINI_API_KEY`)** key (plus 100% offline **Apple DictationTranscriber / SFSpeechRecognizer** voice dictation, Apple Intelligence On-Device Refine, and local Ollama).
 
-## What’s New in v0.5.5
+## What’s New in v0.5.6
 
-- **Distilled, Restrained Settings (macOS & iOS)**: Rebuilt around progressive disclosure — macOS Control Center shrinks from 4 dense tabs to **3 calm tabs (`General` · `Voice` · `Refine`)** with direct shortcut editing, hidden healthy permission banner, clean 1-key setup, a dedicated Custom Vocabulary sheet, and collapsed `Advanced` plumbing; iOS drops duplicate engine pickers, clipped preset chips, and redundant status sections into 3 crisp native inset-grouped sections.
-- **Input-Box Anchored SayKey Voice HUD (`INV-02`)**: On macOS, the live SayKey Voice HUD and post-insertion toast now anchor directly above the focused input box / caret (falling back to the bottom-center of the focused window — never chasing the mouse cursor), with a pinned per-turn origin that grows upward smoothly as live captions stream in.
-- **Unified `VoiceDictationSession` Interface (`INV-16`)**: Clean 4-step protocol (`start → feedPCM16 → finish / cancel`) unifying a focused 2-engine Voice Dictation lineup — **Google Gemini Transcribe Live 1** (exact engine used by Antigravity Voice Dictation, with zero brittle hidden fallback) and **Apple On-Device** (`SpeechAnalyzer` on macOS/iOS 26+, `SFSpeechRecognizer` on older OS versions) shared across **macOS and iOS**.
-- **macOS Single-Key Push-to-Talk (`INV-15`)**: Hold **`Right ⌥`** (default) or **`Fn`** to dictate and release to insert at the caret with native `⌘Z` undo (`⌥⇧V` stays available as a hands-free toggle), engineered so `Left ⌥`, accidental quick taps, and modifier+key chords (`Right ⌥ + key`, `⌥⇧R`) never misfire.
-- **Privacy-Safe Context Grounding (`INV-15`)**: Automatically harvests filenames, code identifiers, and technical acronyms from the active macOS window title and ±200 chars around the caret (strictly skipping password fields and stripping URLs, emails, and secrets) into Gemini's zero-cost `custom_vocabulary`.
-- **Inline Word Diff by Default (`INV-01`)**: Every Refine, `Minimal ↔ Native` switch, Proactive promotion, and Single-Pass Voice Edit opens immediately with inline red-strikethrough / green-highlight word diff inside the unified single-well preview (press `D` anytime to toggle `Clean`), backed by executable non-regression invariants.
-- **Single-Pass Voice Editing (`source_text`)**: Highlight any text on macOS (or review your draft on iOS) and speak an edit like *"把时间改成明天下午三点半，顺便语气客气一点"* — Gemini produces the complete revision in one pass and opens SmallDiff's inline Word Diff preview for confirmed in-place replacement with native `⌘Z` undo.
-- **One Single Google AI Studio Key (`INV-07`)**: Paste your `GEMINI_API_KEY` once in either **Voice Settings** or **Model Settings** to power real-time voice (`gemini-transcribe-live-1`) and English Refine (`gemini-3.8-flash`) with zero cross-vendor key leakage.
+- **Zero-Config Local Adaptive Vocabulary (`INV-17`)**: SayKey now manages its own local rolling vocabulary automatically — zero manual vocabulary list to maintain. On macOS, a bounded (`≤ 35 ms`) Accessibility scan harvests terms from the active window, open document siblings, focused input, and non-concealed clipboard in RAM via Apple's on-device **`NLTagger(.nameType)`** + structural code-token extractor, discarding raw prose immediately (zero screenshots, zero Screen Recording permission, strict password/banking exclusion).
+- **Passive Post-Dictation Self-Learning (`NLTokenizer`)**: When you fix a misheard name or technical term after dictation (e.g. `"Say Key" → "SayKey"`, `"蓝周" → "蓝舟"`), SayKey quietly learns the corrected short term locally and prioritizes it in future sessions.
+- **Context-Aware Ranking for Both Google & Apple**: Ranks up to 20,000+ local entries by live-screen match, user corrections, active app (`bundleID`) & workspace affinity, and smooth frecency — feeding the exact optimal top subset to **Google Gemini Live 1** (`1,000` free slots) and **Apple On-Device** (`DictationTranscriber` `AnalysisContext.contextualStrings` + `SFSpeechRecognizer`, `100` slots).
+- **Distilled Settings & Single Voice Shortcut**: Removed manual `Custom Vocabulary` clutter from main `Voice` screens (tucking `Adaptive Vocabulary` + an inspectable/deletable **Learned Terms** view cleanly inside collapsed `Advanced`), and simplified macOS `General` to a single clean **`Right ⌥`** Push-to-Talk badge matching **`⌥ ⇧ R`**.
+- **Input-Box Anchored SayKey Voice HUD (`INV-02`)**: Live SayKey Voice HUD and post-insertion toast anchor directly above the focused input box / caret (never chasing the mouse cursor), with a pinned per-turn origin.
+- **Inline Word Diff by Default (`INV-01`)**: Every Refine, `Minimal ↔ Native` switch, Proactive promotion, and Single-Pass Voice Edit opens with inline red-strikethrough / green-highlight word diff inside the unified single-well preview.
 
 ## Checked-In Specs & Design Docs
 
-- [Product Requirements (PRD)](docs/specs/PRD.md) · [Technical Architecture & ADRs](docs/specs/ARCHITECTURE.md) · [Non-Regression Invariants (`INV-01`–`INV-16`)](docs/specs/INVARIANTS.md)
+- [Product Requirements (PRD)](docs/specs/PRD.md) · [Technical Architecture & ADRs](docs/specs/ARCHITECTURE.md) · [Non-Regression Invariants (`INV-01`–`INV-17`)](docs/specs/INVARIANTS.md)
 - [Design System](DESIGN.md) · [SayKey Voice Setup](docs/SayKey-iOS.md) · [Acceptance Checklist](docs/ACCEPTANCE_CHECKLIST.md) · [SayKey Offline Eval](SayKey/README.md)
 
 ## Architecture (Monorepo)

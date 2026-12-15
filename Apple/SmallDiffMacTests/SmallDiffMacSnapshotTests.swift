@@ -444,7 +444,12 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
 
         // 21. Control Center — Distilled SayKey Voice Settings (Dark)
         coordinator.trustStatus = .trusted
-        coordinator.voiceConfigManager.installStarterLexiconIfEmpty()
+        coordinator.voiceConfigManager.recordAdaptiveTerms(
+            ["SmallDiff", "SayKey", "SpeechAnalyzer", "蓝舟"],
+            source: .userCorrection,
+            appBundleID: "com.microsoft.VSCode",
+            topicKeys: ["smalldiff"]
+        )
         coordinator.selectedMainTab = .voice
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),

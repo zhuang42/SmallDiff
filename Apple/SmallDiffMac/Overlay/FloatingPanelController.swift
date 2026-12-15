@@ -375,13 +375,14 @@ final class FloatingPanelController {
     private var capturedSnapshot: MacSelectionSnapshot?
     private var capturedVoiceSnapshot: MacSelectionSnapshot?
     private var capturedVoicePID: pid_t?
-    private var capturedVoiceContextSnippet: String?
+    private var capturedVoiceVocabularyContext: VocabularyContext = VocabularyContext()
     private var capturedVoiceAnchorBounds: CGRect?
     private var capturedVoiceAnchorIsWindowFallback: Bool = false
     private var activeVoiceHUDAnchorSession: PopoverAnchorSession?
     private var voiceTriggeredByHold: Bool = false
     private var activePopoverAnchorSession: PopoverAnchorSession?
     private var lastPillAnchorRect: CGRect?
+    private var postDictationLearnWorkItems: [DispatchWorkItem] = []
 
     // Proactive pause tracking (timing metadata only — zero keylogging)
     private var keystrokeGeneration: UInt64 = 0
@@ -470,6 +471,7 @@ final class FloatingPanelController {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             appSwitchObserver = nil
         }
+        cancelPostDictationLearning()
         cancelProactiveTimers()
         proactiveController?.notifyContextChanged()
         hideProactiveChip()
@@ -478,6 +480,7 @@ final class FloatingPanelController {
     }
 
     func dismissAll() {
+        cancelPostDictationLearning()
         cancelProactiveTimers()
         proactiveController?.notifyContextChanged()
         hideProactiveChip()
@@ -515,7 +518,7 @@ final class FloatingPanelController {
         startVoiceCapture(isPushToTalk: false)
     }
 
-    /// Invoked when the user holds Right Option (`Right ⌥`) or `Fn` past the arm delay.
+    /// Invoked when the user holds Right Option (`Right ⌥`) past the arm delay.
     func triggerVoicePushToTalkStart() {
         guard let voiceRecorder, !voiceRecorder.hudState.isVisible else { return }
         startVoiceCapture(isPushToTalk: true)
@@ -547,6 +550,7 @@ final class FloatingPanelController {
             return
         }
 
+        cancelPostDictationLearning()
         cancelProactiveTimers()
         proactiveController?.notifyContextChanged()
         hideProactiveChip()
@@ -559,29 +563,31 @@ final class FloatingPanelController {
         voiceTriggeredByHold = isPushToTalk
         activeVoiceHUDAnchorSession = nil
         let voiceProbe = monitor.probeVoiceAnchorAndContextSync()
+        let vocabContext = VocabularyContext(
+            appBundleID: voiceProbe.appBundleID,
+            topicKeys: voiceProbe.topicKeys,
+            liveTerms: voiceProbe.contextTerms
+        )
         let probe = monitor.probeCurrentSelectionSync()
         if case .found(let snapshot) = probe {
             capturedVoiceSnapshot = snapshot
             capturedVoicePID = snapshot.pid
             capturedVoiceAnchorBounds = snapshot.selectionBoundsAppKit ?? voiceProbe.anchorBoundsAppKit
             capturedVoiceAnchorIsWindowFallback = (snapshot.selectionBoundsAppKit == nil) && voiceProbe.isWindowFallback
-            let combinedContext = [snapshot.selectedText, voiceProbe.contextSnippet]
-                .compactMap { $0 }
-                .joined(separator: "\n")
-            capturedVoiceContextSnippet = combinedContext
+            capturedVoiceVocabularyContext = vocabContext
             voiceRecorder.requestConsentOrStart(
                 sourceText: snapshot.selectedText,
-                contextSnippet: combinedContext
+                vocabularyContext: vocabContext
             )
         } else {
             capturedVoiceSnapshot = nil
             capturedVoicePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             capturedVoiceAnchorBounds = voiceProbe.anchorBoundsAppKit
             capturedVoiceAnchorIsWindowFallback = voiceProbe.isWindowFallback
-            capturedVoiceContextSnippet = voiceProbe.contextSnippet
+            capturedVoiceVocabularyContext = vocabContext
             voiceRecorder.requestConsentOrStart(
                 sourceText: nil,
-                contextSnippet: voiceProbe.contextSnippet
+                vocabularyContext: vocabContext
             )
         }
     }
@@ -620,6 +626,7 @@ final class FloatingPanelController {
     // MARK: - Selection, Keystroke & App Switch Handling
 
     private func handleFrontmostAppChanged(to pid: pid_t) {
+        cancelPostDictationLearning()
         cancelProactiveTimers()
         proactiveController?.notifyContextChanged()
         hideProactiveChip()
@@ -944,6 +951,20 @@ final class FloatingPanelController {
                 revisedText: revisedText,
                 style: session.activeStyle
             )
+            if let voiceConfigManager, voiceConfigManager.activeConfig.adaptiveVocabularyEnabled {
+                let learned = PostDictationEditLearner.extractCorrectedTerms(
+                    insertedText: expected.selectedText,
+                    updatedFieldText: revisedText,
+                    tokenize: AppleNaturalLanguageVocabulary.tokenizeWords
+                )
+                if !learned.isEmpty {
+                    voiceConfigManager.recordAdaptiveTerms(
+                        learned,
+                        source: .userCorrection,
+                        appBundleID: expected.bundleIdentifier
+                    )
+                }
+            }
             suppressProactiveUntil = Date().addingTimeInterval(1.5)
             cancelProactiveTimers()
             latestSnapshot = nil
@@ -1025,7 +1046,7 @@ final class FloatingPanelController {
         voiceTriggeredByHold = false
         voiceRecorder.startRecording(
             sourceText: capturedVoiceSnapshot?.selectedText,
-            contextSnippet: capturedVoiceContextSnippet ?? capturedVoiceSnapshot?.selectedText
+            vocabularyContext: capturedVoiceVocabularyContext
         )
     }
 
@@ -1033,7 +1054,7 @@ final class FloatingPanelController {
         voiceRecorder?.cancel()
         capturedVoiceSnapshot = nil
         capturedVoicePID = nil
-        capturedVoiceContextSnippet = nil
+        capturedVoiceVocabularyContext = VocabularyContext()
         capturedVoiceAnchorBounds = nil
         capturedVoiceAnchorIsWindowFallback = false
         activeVoiceHUDAnchorSession = nil
@@ -1045,6 +1066,7 @@ final class FloatingPanelController {
         guard let voiceRecorder else { return }
         let voiceSnapshot = capturedVoiceSnapshot
         let voicePID = capturedVoicePID
+        let voiceVocabContext = capturedVoiceVocabularyContext
         let voiceAnchorBounds = voiceSnapshot?.selectionBoundsAppKit ?? capturedVoiceAnchorBounds ?? lastPillAnchorRect
         let toastAnchorBounds = capturedVoiceAnchorBounds
         let toastIsWindowFallback = capturedVoiceAnchorIsWindowFallback
@@ -1057,7 +1079,7 @@ final class FloatingPanelController {
             case .success(let transcription):
                 self.capturedVoiceSnapshot = nil
                 self.capturedVoicePID = nil
-                self.capturedVoiceContextSnippet = nil
+                self.capturedVoiceVocabularyContext = VocabularyContext()
                 self.capturedVoiceAnchorBounds = nil
                 self.capturedVoiceAnchorIsWindowFallback = false
                 self.activeVoiceHUDAnchorSession = nil
@@ -1095,6 +1117,11 @@ final class FloatingPanelController {
                         do {
                             try self.replacer.insertDictatedText(spoken, expectedPID: voicePID)
                             self.suppressProactiveUntil = Date().addingTimeInterval(1.5)
+                            self.schedulePostDictationLearning(
+                                insertedText: spoken,
+                                expectedPID: voicePID,
+                                context: voiceVocabContext
+                            )
                             self.showToast(
                                 "Inserted via SayKey · ⌘Z to undo",
                                 near: toastAnchorBounds,
@@ -1130,6 +1157,56 @@ final class FloatingPanelController {
                 break
             }
         }
+    }
+
+    /// Passively checks the focused non-secure field at 8s and 20s after SayKey insertion.
+    /// If the user fixed a misheard proper noun or technical term, learns ONLY the sanitized
+    /// short term locally with `.userCorrection` priority and cancels further checks.
+    private func schedulePostDictationLearning(
+        insertedText: String,
+        expectedPID: pid_t,
+        context: VocabularyContext
+    ) {
+        cancelPostDictationLearning()
+        guard let voiceConfigManager,
+              voiceConfigManager.activeConfig.adaptiveVocabularyEnabled else {
+            return
+        }
+
+        let delays: [TimeInterval] = [8.0, 20.0]
+        for delay in delays {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self,
+                      let voiceConfigManager = self.voiceConfigManager,
+                      voiceConfigManager.activeConfig.adaptiveVocabularyEnabled,
+                      let liveField = self.monitor.readFocusedEditableTextSync(expectedPID: expectedPID) else {
+                    return
+                }
+                let learned = PostDictationEditLearner.extractCorrectedTerms(
+                    insertedText: insertedText,
+                    updatedFieldText: liveField,
+                    tokenize: AppleNaturalLanguageVocabulary.tokenizeWords
+                )
+                if !learned.isEmpty {
+                    voiceConfigManager.recordAdaptiveTerms(
+                        learned,
+                        source: .userCorrection,
+                        appBundleID: context.appBundleID,
+                        topicKeys: context.topicKeys
+                    )
+                    self.cancelPostDictationLearning()
+                }
+            }
+            postDictationLearnWorkItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
+
+    private func cancelPostDictationLearning() {
+        for item in postDictationLearnWorkItems {
+            item.cancel()
+        }
+        postDictationLearnWorkItems.removeAll(keepingCapacity: false)
     }
 
     private func handleVoiceHUDStateChange(_ state: MacVoiceHUDState) {

@@ -224,7 +224,20 @@ final class VoiceRecorder: ObservableObject {
         sourceTextToEdit: String?,
         locale: String
     ) {
-        let contextTerms = ContextTermExtractor.extractTerms(from: sourceTextToEdit ?? text)
+        let liveTerms = AppleNaturalLanguageVocabulary.extractTerms(from: sourceTextToEdit ?? text, limit: 60)
+        let vocabContext = VocabularyContext(
+            appBundleID: Bundle.main.bundleIdentifier,
+            topicKeys: [],
+            liveTerms: liveTerms
+        )
+        if config.adaptiveVocabularyEnabled && !liveTerms.isEmpty {
+            voiceConfigManager.recordAdaptiveTerms(
+                liveTerms,
+                source: .windowContext,
+                appBundleID: vocabContext.appBundleID
+            )
+        }
+        let contextTerms = voiceConfigManager.resolvedVocabulary(for: vocabContext)
         let request = VoiceDictationRequest(
             config: config,
             apiKey: apiKey,

@@ -8,6 +8,7 @@ public final class VoiceConfigManager: @unchecked Sendable {
     private let defaultConfig: VoiceServiceConfig
     private let client: VoiceTranscriptionClient
     private let lock = NSLock()
+    public let adaptiveVocabulary: AdaptiveVocabularyStore
 
     private var cachedConfig: VoiceServiceConfig
     private var cachedConsentedOrigins: Set<String>
@@ -23,6 +24,7 @@ public final class VoiceConfigManager: @unchecked Sendable {
         self.secretStore = secretStore
         self.defaultConfig = defaultConfig
         self.client = client
+        self.adaptiveVocabulary = AdaptiveVocabularyStore(storage: storage)
         self.cachedConfig = Self.loadConfig(from: storage) ?? defaultConfig
         self.cachedConsentedOrigins = Self.loadConsentedOrigins(from: storage)
     }
@@ -36,6 +38,7 @@ public final class VoiceConfigManager: @unchecked Sendable {
     public func reloadFromStorage() {
         let loadedConfig = Self.loadConfig(from: storage) ?? defaultConfig
         let loadedOrigins = Self.loadConsentedOrigins(from: storage)
+        adaptiveVocabulary.reloadFromStorage()
         lock.lock()
         cachedConfig = loadedConfig
         cachedConsentedOrigins = loadedOrigins
@@ -180,7 +183,85 @@ public final class VoiceConfigManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - Personal Lexicon Helpers
+    // MARK: - Adaptive Vocabulary Helpers
+
+    /// Records sanitized short terms harvested from the active window or a user's post-dictation correction.
+    /// No-op when `adaptiveVocabularyEnabled` is turned off.
+    @discardableResult
+    public func recordAdaptiveTerms(
+        _ terms: [String],
+        source: AdaptiveVocabSource,
+        appBundleID: String? = nil,
+        topicKeys: [String] = [],
+        now: Date = Date()
+    ) -> Int {
+        guard activeConfig.adaptiveVocabularyEnabled else { return 0 }
+        return adaptiveVocabulary.record(
+            terms: terms,
+            source: source,
+            appBundleID: appBundleID,
+            topicKeys: topicKeys,
+            now: now
+        )
+    }
+
+    /// Resolves the final ranked vocabulary list tailored to the current conversation context
+    /// and engine budget (`1_000` for Google Gemini Live 1, `100` for Apple Speech).
+    public func resolvedVocabulary(
+        for context: VocabularyContext = VocabularyContext(),
+        limit: Int? = nil,
+        now: Date = Date()
+    ) -> [String] {
+        let config = activeConfig
+        let effectiveLimit = limit ?? (config.engine.isGoogleGemini ? 1_000 : 100)
+        guard effectiveLimit > 0 else { return [] }
+
+        var merged: [String] = []
+        var seen = Set<String>()
+
+        func appendIfNew(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, merged.count < effectiveLimit else { return }
+            if seen.insert(trimmed.lowercased()).inserted {
+                merged.append(trimmed)
+            }
+        }
+
+        if config.adaptiveVocabularyEnabled {
+            for term in adaptiveVocabulary.rankTerms(for: context, limit: effectiveLimit, now: now) {
+                appendIfNew(term)
+            }
+        }
+
+        // Preserve backwards compatibility for any legacy manually-added lexicon entries.
+        for entry in config.lexicon where entry.allowCloud {
+            appendIfNew(entry.canonical)
+        }
+
+        return merged
+    }
+
+    public func setAdaptiveVocabularyEnabled(_ enabled: Bool) {
+        var updated = activeConfig
+        guard updated.adaptiveVocabularyEnabled != enabled else { return }
+        updated.adaptiveVocabularyEnabled = enabled
+        try? save(config: updated)
+    }
+
+    public func removeAdaptiveTerm(_ term: String) {
+        adaptiveVocabulary.remove(term: term)
+    }
+
+    public func clearAdaptiveVocabulary() {
+        adaptiveVocabulary.clear()
+        var updated = activeConfig
+        if !updated.lexicon.isEmpty {
+            updated.lexicon = []
+            try? save(config: updated)
+        }
+    }
+
+    // MARK: - Legacy Personal Lexicon Helpers
 
     public func addLexiconTerm(_ canonical: String, aliases: [String] = [], allowCloud: Bool = true) {
         let trimmed = canonical.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -85,7 +85,7 @@ struct IOSSettingsView: View {
                                 .frame(width: 26)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Voice & Vocabulary")
+                                Text("SayKey Voice")
                                     .font(.body.weight(.medium))
                                 Text(voiceSummary)
                                     .font(.caption)
@@ -219,11 +219,10 @@ struct IOSSettingsView: View {
     }
 
     private var voiceSummary: String {
-        let count = activeVoiceConfig.lexicon.count
-        if count == 0 {
-            return activeVoiceConfig.engine.displayName
+        if activeVoiceConfig.adaptiveVocabularyEnabled {
+            return "\(activeVoiceConfig.engine.displayName) · Auto vocab"
         }
-        return "\(activeVoiceConfig.engine.displayName) · \(count) \(count == 1 ? "term" : "terms")"
+        return activeVoiceConfig.engine.displayName
     }
 
     private var apiKeyPlaceholder: String {

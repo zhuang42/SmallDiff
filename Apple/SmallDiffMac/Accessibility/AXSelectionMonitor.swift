@@ -583,14 +583,18 @@ final class AXSelectionMonitor {
     }
 
     struct MacVoiceAnchorProbe {
-        let contextSnippet: String?
+        let appBundleID: String?
+        let topicKeys: [String]
+        let contextTerms: [String]
         let anchorBoundsAppKit: CGRect?
         let isWindowFallback: Bool
     }
 
-    /// Reads both a privacy-safe local context snippet (frontmost app name + focused window title +
-    /// at most ±200 characters around the caret inside non-secure editable inputs) AND the AppKit screen
-    /// bounds of the focused input box / caret (falling back to the focused window frame — never the mouse).
+    /// Reads both privacy-safe local vocabulary context (harvested strictly in RAM with a 35 ms budget
+    /// from active window title, open document siblings, focused input ±400 chars, bounded visible AX
+    /// text nodes, and non-concealed short clipboard text — then immediately distilled via Apple's
+    /// on-device `NLTagger(.nameType)` + `ContextTermExtractor` so raw screen prose is discarded at once)
+    /// AND the AppKit screen bounds of the focused input box / caret (falling back to the focused window).
     @MainActor
     func probeVoiceAnchorAndContextSync() -> MacVoiceAnchorProbe {
         let context = ProbeContext.captureCurrent()
@@ -598,31 +602,79 @@ final class AXSelectionMonitor {
               AccessibilityPermissions.isTrusted(prompt: false),
               let pid = context.frontmostPID,
               pid != selfPID else {
-            return MacVoiceAnchorProbe(contextSnippet: nil, anchorBoundsAppKit: nil, isWindowFallback: false)
+            return MacVoiceAnchorProbe(
+                appBundleID: context.frontmostBundleID,
+                topicKeys: [],
+                contextTerms: [],
+                anchorBoundsAppKit: nil,
+                isWindowFallback: false
+            )
         }
 
+        // Capture short non-concealed clipboard text on main thread (skip password managers / transient copies).
+        let safeClipboardText = Self.readNonConcealedClipboardText(maxChars: 1_800)
+
         return axQueue.sync {
-            var pieces: [String] = []
+            let deadline = CFAbsoluteTimeGetCurrent() + 0.035 // Hard 35 ms cap so push-to-talk stays instant.
+            var rawPieces: [String] = []
+            var rawTopicCandidates: [String] = []
             if let appName = context.frontmostAppName, !appName.isEmpty {
-                pieces.append(appName)
+                rawPieces.append(appName)
             }
 
             let appElement = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(appElement, 0.25)
 
+            var focusedWindowElement: AXUIElement?
+            var windowTitle: String?
             var windowFrameQuartz: CGRect?
             var focusedWindowRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
                let focusedWindowRef,
                CFGetTypeID(focusedWindowRef) == AXUIElementGetTypeID() {
                 let windowElement = unsafeBitCast(focusedWindowRef, to: AXUIElement.self)
+                focusedWindowElement = windowElement
                 if let title = Self.copyStringAttribute(windowElement, attribute: kAXTitleAttribute as CFString),
                    !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    pieces.append(String(title.prefix(160)))
+                    let clipped = String(title.prefix(180))
+                    windowTitle = clipped
+                    rawPieces.append(clipped)
                 }
                 if let winRect = Self.copyElementFrame(windowElement),
                    winRect.width >= 120, winRect.height >= 80 {
                     windowFrameQuartz = winRect
+                }
+            }
+
+            let skipHarvest = SensitiveContextPolicy.shouldSkipContextHarvest(
+                bundleID: context.frontmostBundleID,
+                windowTitle: windowTitle
+            )
+
+            // Harvest open document filename, parent folder, and up to 20 safe sibling filenames (IDE/editor context).
+            if !skipHarvest, let windowElement = focusedWindowElement,
+               let docAttr = Self.copyStringAttribute(windowElement, attribute: kAXDocumentAttribute as CFString),
+               let docURL = URL(string: docAttr), docURL.isFileURL {
+                let fileName = docURL.lastPathComponent
+                if !SensitiveContextPolicy.isSensitiveFilename(fileName) {
+                    rawPieces.append(fileName)
+                    let stem = docURL.deletingPathExtension().lastPathComponent
+                    if !stem.isEmpty { rawTopicCandidates.append(stem) }
+                }
+                let parentDir = docURL.deletingLastPathComponent()
+                let folderName = parentDir.lastPathComponent
+                if !folderName.isEmpty && !SensitiveContextPolicy.isSensitiveFilename(folderName) {
+                    rawPieces.append(folderName)
+                    rawTopicCandidates.append(folderName)
+                }
+                if CFAbsoluteTimeGetCurrent() < deadline,
+                   let siblings = try? FileManager.default.contentsOfDirectory(atPath: parentDir.path) {
+                    var added = 0
+                    for name in siblings where !name.hasPrefix(".") && !SensitiveContextPolicy.isSensitiveFilename(name) {
+                        rawPieces.append(name)
+                        added += 1
+                        if added >= 20 { break }
+                    }
                 }
             }
 
@@ -654,7 +706,8 @@ final class AXSelectionMonitor {
                     let editableHost = resolveEditableElement(from: element, role: role)
                     let hostElement = editableHost ?? element
 
-                    if let editableHost,
+                    if !skipHarvest,
+                       let editableHost,
                        !isSecureTextElement(editableHost),
                        let rawValue = Self.copyStringAttribute(editableHost, attribute: kAXValueAttribute as CFString),
                        !rawValue.isEmpty {
@@ -663,11 +716,11 @@ final class AXSelectionMonitor {
                         let caret = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
                             ?? Self.copyRangeAttribute(editableHost, attribute: kAXSelectedTextRangeAttribute as CFString)
                         let anchorCenter = min(max(0, caret?.location ?? totalLen), totalLen)
-                        let start = max(0, anchorCenter - 200)
-                        let end = min(totalLen, anchorCenter + 200)
+                        let start = max(0, anchorCenter - 400)
+                        let end = min(totalLen, anchorCenter + 400)
                         if end > start {
                             let windowSlice = nsText.substring(with: NSRange(location: start, length: end - start))
-                            pieces.append(windowSlice)
+                            rawPieces.append(windowSlice)
                         }
                     }
 
@@ -716,20 +769,16 @@ final class AXSelectionMonitor {
 
                     if editableHost != nil {
                         if let inputQuartz = validInputQuartz, inputQuartz.height <= 220 {
-                            // Compact input box (chat composer, search field, textarea, Messages, Slack):
-                            // anchor cleanly directly to the input box itself so the HUD sits above it.
                             resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
                                 inputQuartz,
                                 primaryScreenHeight: context.primaryScreenHeight
                             )
                         } else if let caretQuartz = validCaretQuartz {
-                            // Tall multi-line editor (TextEdit, Notes, VS Code): anchor directly to the caret.
                             resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
                                 caretQuartz,
                                 primaryScreenHeight: context.primaryScreenHeight
                             )
                         } else if let inputQuartz = validInputQuartz {
-                            // Tall editor with no exposed caret bounds: anchor near the top writing line.
                             let inputAppKit = Self.convertQuartzRectToAppKit(
                                 inputQuartz,
                                 primaryScreenHeight: context.primaryScreenHeight
@@ -749,8 +798,6 @@ final class AXSelectionMonitor {
                     } else if let inputQuartz = validInputQuartz,
                               inputQuartz.height <= 220,
                               !nonInputContainerRoles.contains(role) {
-                        // Custom ARIA / Electron input widget that didn't expose AXEditable yet,
-                        // but has a real compact input box frame inside the focused window.
                         resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
                             inputQuartz,
                             primaryScreenHeight: context.primaryScreenHeight
@@ -767,18 +814,182 @@ final class AXSelectionMonitor {
                 usedWindowFallback = true
             }
 
-            let combined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !skipHarvest else {
+                return MacVoiceAnchorProbe(
+                    appBundleID: context.frontmostBundleID,
+                    topicKeys: [],
+                    contextTerms: [],
+                    anchorBoundsAppKit: resolvedAnchorAppKit,
+                    isWindowFallback: usedWindowFallback
+                )
+            }
+
+            // Bounded BFS over visible AX text nodes in the active window (solves empty chat composer blind spot
+            // with zero screenshots and zero Screen Recording permission).
+            if let windowElement = focusedWindowElement, CFAbsoluteTimeGetCurrent() < deadline {
+                let visibleWindowText = Self.collectVisibleWindowText(
+                    root: windowElement,
+                    deadline: deadline,
+                    maxNodes: 140,
+                    maxDepth: 8,
+                    maxChars: 4_000
+                )
+                if !visibleWindowText.isEmpty {
+                    rawPieces.append(visibleWindowText)
+                }
+            }
+
+            if let safeClipboardText, !safeClipboardText.isEmpty {
+                rawPieces.append(safeClipboardText)
+            }
+
+            // Distill raw text immediately in RAM via Apple's on-device NLTagger(.nameType) + structural extractor;
+            // raw prose falls out of scope here and is never stored, returned, or uploaded.
+            let combinedRaw = rawPieces.joined(separator: "\n")
+            let extractedTerms = AppleNaturalLanguageVocabulary.extractTerms(from: combinedRaw, limit: 150)
+
+            if let windowTitle {
+                let titleTerms = AppleNaturalLanguageVocabulary.extractTerms(from: windowTitle, limit: 8)
+                rawTopicCandidates.append(contentsOf: titleTerms)
+            }
+            let topicKeys = VocabularyContext.normalizeKeys(rawTopicCandidates, limit: 10)
+
             return MacVoiceAnchorProbe(
-                contextSnippet: combined.isEmpty ? nil : combined,
+                appBundleID: context.frontmostBundleID,
+                topicKeys: topicKeys,
+                contextTerms: extractedTerms,
                 anchorBoundsAppKit: resolvedAnchorAppKit,
                 isWindowFallback: usedWindowFallback
             )
         }
     }
 
+    /// Read-only snapshot of the currently focused editable field (bounded to 8,000 chars)
+    /// used strictly in RAM by `PostDictationEditLearner` to observe localized post-dictation corrections.
     @MainActor
-    func probeVoiceContextSnippetSync() -> String? {
-        probeVoiceAnchorAndContextSync().contextSnippet
+    func readFocusedEditableTextSync(expectedPID: pid_t) -> String? {
+        let context = ProbeContext.captureCurrent()
+        guard !context.isSecureEventInput,
+              AccessibilityPermissions.isTrusted(prompt: false),
+              let pid = context.frontmostPID,
+              pid == expectedPID,
+              pid != selfPID,
+              !SensitiveContextPolicy.shouldSkipContextHarvest(bundleID: context.frontmostBundleID, windowTitle: nil) else {
+            return nil
+        }
+
+        return axQueue.sync {
+            let appElement = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appElement, 0.2)
+            var focusedWindowRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
+               let focusedWindowRef,
+               CFGetTypeID(focusedWindowRef) == AXUIElementGetTypeID() {
+                let windowElement = unsafeBitCast(focusedWindowRef, to: AXUIElement.self)
+                let title = Self.copyStringAttribute(windowElement, attribute: kAXTitleAttribute as CFString)
+                if SensitiveContextPolicy.shouldSkipContextHarvest(bundleID: context.frontmostBundleID, windowTitle: title) {
+                    return nil
+                }
+            }
+
+            guard let element = copyFocusedElement(for: pid),
+                  !isSecureTextElement(element) else {
+                return nil
+            }
+            let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
+            guard let editableHost = resolveEditableElement(from: element, role: role),
+                  !isSecureTextElement(editableHost),
+                  let rawValue = Self.copyStringAttribute(editableHost, attribute: kAXValueAttribute as CFString),
+                  !rawValue.isEmpty else {
+                return nil
+            }
+            return rawValue.count > 8_000 ? String(rawValue.suffix(8_000)) : rawValue
+        }
+    }
+
+    @MainActor
+    private static func readNonConcealedClipboardText(maxChars: Int) -> String? {
+        let pb = NSPasteboard.general
+        let sensitiveTypes: Set<String> = [
+            "org.nspasteboard.ConcealedType",
+            "org.nspasteboard.TransientType",
+            "org.nspasteboard.AutoGeneratedType",
+            "com.agilebits.onepassword"
+        ]
+        if let types = pb.types, types.contains(where: { sensitiveTypes.contains($0.rawValue) }) {
+            return nil
+        }
+        guard let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !str.isEmpty,
+              str.count <= maxChars else {
+            return nil
+        }
+        return str
+    }
+
+    private static func collectVisibleWindowText(
+        root: AXUIElement,
+        deadline: CFAbsoluteTime,
+        maxNodes: Int,
+        maxDepth: Int,
+        maxChars: Int
+    ) -> String {
+        let skippedRoles: Set<String> = [
+            "AXMenuBar", "AXMenu", "AXScrollBar", "AXSplitter", "AXGrowArea", "AXImage", "AXSecureTextField"
+        ]
+        var queue: [(element: AXUIElement, depth: Int)] = [(root, 0)]
+        var head = 0
+        var visited = 0
+        var chunks: [String] = []
+        var totalChars = 0
+
+        while head < queue.count && visited < maxNodes && totalChars < maxChars && CFAbsoluteTimeGetCurrent() < deadline {
+            let current = queue[head]
+            head += 1
+            visited += 1
+
+            let role = copyStringAttribute(current.element, attribute: kAXRoleAttribute as CFString) ?? ""
+            if skippedRoles.contains(role) { continue }
+            let subrole = copyStringAttribute(current.element, attribute: kAXSubroleAttribute as CFString) ?? ""
+            if subrole == (kAXSecureTextFieldSubrole as String) { continue }
+
+            // Collect readable visible text from static text, headings, text areas, links, and list cells.
+            if role == (kAXStaticTextRole as String) || role == (kAXTextAreaRole as String) || role == (kAXTextFieldRole as String) {
+                if let val = copyStringAttribute(current.element, attribute: kAXValueAttribute as CFString) {
+                    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.count >= 2 {
+                        let remaining = maxChars - totalChars
+                        let piece = trimmed.count > min(remaining, 320) ? String(trimmed.prefix(min(remaining, 320))) : trimmed
+                        chunks.append(piece)
+                        totalChars += piece.count
+                    }
+                }
+            } else if role == "AXHeading" || role == "AXLink" || role == "AXButton" || role == "AXTab" {
+                if let title = copyStringAttribute(current.element, attribute: kAXTitleAttribute as CFString) {
+                    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.count >= 2 && trimmed.count <= 80 {
+                        let remaining = maxChars - totalChars
+                        let piece = trimmed.count > remaining ? String(trimmed.prefix(remaining)) : trimmed
+                        chunks.append(piece)
+                        totalChars += piece.count
+                    }
+                }
+            }
+
+            if current.depth < maxDepth && totalChars < maxChars && CFAbsoluteTimeGetCurrent() < deadline {
+                var childrenRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(current.element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                   let children = childrenRef as? [AXUIElement] {
+                    // Take at most 24 children per container so wide DOM tables don't starve the BFS budget.
+                    for child in children.prefix(24) {
+                        queue.append((child, current.depth + 1))
+                        if queue.count >= maxNodes * 2 { break }
+                    }
+                }
+            }
+        }
+
+        return chunks.joined(separator: "\n")
     }
 
     private func handleActivatedApp(_ app: NSRunningApplication) {

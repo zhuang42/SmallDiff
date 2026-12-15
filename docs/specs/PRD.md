@@ -1,6 +1,6 @@
 # SmallDiff · Product Requirements Document (PRD)
 
-> **Version**: v0.5.5 · **Platforms**: macOS 14+ & iOS 18+  
+> **Version**: v0.5.6 · **Platforms**: macOS 14+ & iOS 18+  
 > **Scope**: Inline English refinement (`Minimal` / `Native`) + **SayKey** real-time mixed Chinese/English voice dictation & single-pass voice editing.
 
 ---
