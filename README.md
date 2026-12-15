@@ -1,9 +1,10 @@
-# SmallDiff (v0.5.3)
+# SmallDiff (v0.5.4)
 
 Inline English refinement **and** real-time mixed Chinese + English voice dictation & single-pass voice editing for **macOS (14+)** and **iOS (18+)** — powered by a single **Google AI Studio (`GEMINI_API_KEY`)** key (plus 100% offline **Apple SpeechAnalyzer / SFSpeechRecognizer** voice dictation, Apple Intelligence On-Device Refine, and local Ollama).
 
-## What’s New in v0.5.3
+## What’s New in v0.5.4
 
+- **Input-Box Anchored SayKey Voice HUD (`INV-02`)**: On macOS, the live SayKey Voice HUD and post-insertion toast now anchor directly above the focused input box / caret (falling back to the bottom-center of the focused window — never chasing the mouse cursor), with a pinned per-turn origin that grows upward smoothly as live captions stream in.
 - **Unified `VoiceDictationSession` Interface (`INV-16`)**: Clean 4-step protocol (`start → feedPCM16 → finish / cancel`) unifying a focused 2-engine Voice Dictation lineup — **Google Gemini Transcribe Live 1** (exact engine used by Antigravity Voice Dictation, with zero brittle hidden fallback) and **Apple On-Device** (`SpeechAnalyzer` on macOS/iOS 26+, `SFSpeechRecognizer` on older OS versions) shared across **macOS and iOS**.
 - **macOS Single-Key Push-to-Talk (`INV-15`)**: Hold **`Right ⌥`** (default) or **`Fn`** to dictate and release to insert at the caret with native `⌘Z` undo (`⌥⇧V` stays available as a hands-free toggle), engineered so `Left ⌥`, accidental quick taps, and modifier+key chords (`Right ⌥ + key`, `⌥⇧R`) never misfire.
 - **Privacy-Safe Context Grounding (`INV-15`)**: Automatically harvests filenames, code identifiers, and technical acronyms from the active macOS window title and ±200 chars around the caret (strictly skipping password fields and stripping URLs, emails, and secrets) into Gemini's zero-cost `custom_vocabulary`.

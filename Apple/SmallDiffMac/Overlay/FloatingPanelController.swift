@@ -276,6 +276,71 @@ enum FloatingPanelGeometry {
         return CGPoint(x: x, y: y)
     }
 
+    /// Computes a pinned anchor session for the SayKey Voice HUD anchored to the focused input box,
+    /// caret, or focused window — NEVER chasing `NSEvent.mouseLocation`.
+    /// Prefers floating directly ABOVE the input box (centered horizontally over wide input bars)
+    /// so typed text and bottom composer toolbars remain unobstructed while captions grow upward.
+    static func makeVoiceHUDSession(
+        inputBounds: CGRect?,
+        isWindowFallback: Bool,
+        initialSize: CGSize,
+        visibleFrame: CGRect
+    ) -> PopoverAnchorSession {
+        let maxX = max(visibleFrame.minX + screenMargin, visibleFrame.maxX - initialSize.width - screenMargin)
+
+        if let bounds = inputBounds, !isWindowFallback {
+            let spaceAbove = (visibleFrame.maxY - screenMargin) - (bounds.maxY + anchorGap)
+            let spaceBelow = bounds.minY - anchorGap - (visibleFrame.minY + screenMargin)
+            let placement: PopoverVerticalPlacement = (spaceAbove >= initialSize.height || spaceAbove >= spaceBelow)
+                ? .aboveAnchor
+                : .belowAnchor
+
+            // Center over input boxes/selections; left-align gently for thin caret rects.
+            let desiredX: CGFloat = bounds.width >= 48
+                ? (bounds.midX - initialSize.width / 2)
+                : bounds.minX
+            let pinnedX = clamp(desiredX, min: visibleFrame.minX + screenMargin, max: maxX)
+
+            let pinnedEdgeY: CGFloat
+            switch placement {
+            case .aboveAnchor:
+                let idealBottom = bounds.maxY + anchorGap
+                let minBottom = visibleFrame.minY + screenMargin
+                let maxBottom = max(minBottom, visibleFrame.maxY - screenMargin - initialSize.height)
+                pinnedEdgeY = clamp(idealBottom, min: minBottom, max: maxBottom)
+            case .belowAnchor:
+                let idealTop = bounds.minY - anchorGap
+                let minTop = visibleFrame.minY + screenMargin + initialSize.height
+                let maxTop = visibleFrame.maxY - screenMargin
+                pinnedEdgeY = clamp(idealTop, min: min(minTop, maxTop), max: maxTop)
+            }
+
+            return PopoverAnchorSession(
+                anchorRect: bounds,
+                visibleFrame: visibleFrame,
+                placement: placement,
+                pinnedX: pinnedX,
+                pinnedEdgeY: pinnedEdgeY
+            )
+        }
+
+        // Focused window (or screen) fallback: anchor cleanly at bottom-center above the bottom edge.
+        let container = inputBounds ?? visibleFrame
+        let pinnedX = clamp(container.midX - initialSize.width / 2, min: visibleFrame.minX + screenMargin, max: maxX)
+        let minBottom = visibleFrame.minY + screenMargin
+        let maxBottom = max(minBottom, visibleFrame.maxY - screenMargin - initialSize.height)
+        let idealBottom = container.minY + min(96, max(24, container.height * 0.14))
+        let pinnedEdgeY = clamp(idealBottom, min: minBottom, max: maxBottom)
+
+        return PopoverAnchorSession(
+            anchorRect: container,
+            visibleFrame: visibleFrame,
+            placement: .aboveAnchor,
+            pinnedX: pinnedX,
+            pinnedEdgeY: pinnedEdgeY
+        )
+    }
+
     private static func clamp(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
         Swift.min(Swift.max(value, lower), upper)
     }
@@ -311,6 +376,9 @@ final class FloatingPanelController {
     private var capturedVoiceSnapshot: MacSelectionSnapshot?
     private var capturedVoicePID: pid_t?
     private var capturedVoiceContextSnippet: String?
+    private var capturedVoiceAnchorBounds: CGRect?
+    private var capturedVoiceAnchorIsWindowFallback: Bool = false
+    private var activeVoiceHUDAnchorSession: PopoverAnchorSession?
     private var voiceTriggeredByHold: Bool = false
     private var activePopoverAnchorSession: PopoverAnchorSession?
     private var lastPillAnchorRect: CGRect?
@@ -489,12 +557,15 @@ final class FloatingPanelController {
         hideToast()
 
         voiceTriggeredByHold = isPushToTalk
-        let windowContext = monitor.probeVoiceContextSnippetSync()
+        activeVoiceHUDAnchorSession = nil
+        let voiceProbe = monitor.probeVoiceAnchorAndContextSync()
         let probe = monitor.probeCurrentSelectionSync()
         if case .found(let snapshot) = probe {
             capturedVoiceSnapshot = snapshot
             capturedVoicePID = snapshot.pid
-            let combinedContext = [snapshot.selectedText, windowContext]
+            capturedVoiceAnchorBounds = snapshot.selectionBoundsAppKit ?? voiceProbe.anchorBoundsAppKit
+            capturedVoiceAnchorIsWindowFallback = (snapshot.selectionBoundsAppKit == nil) && voiceProbe.isWindowFallback
+            let combinedContext = [snapshot.selectedText, voiceProbe.contextSnippet]
                 .compactMap { $0 }
                 .joined(separator: "\n")
             capturedVoiceContextSnippet = combinedContext
@@ -505,10 +576,12 @@ final class FloatingPanelController {
         } else {
             capturedVoiceSnapshot = nil
             capturedVoicePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            capturedVoiceContextSnippet = windowContext
+            capturedVoiceAnchorBounds = voiceProbe.anchorBoundsAppKit
+            capturedVoiceAnchorIsWindowFallback = voiceProbe.isWindowFallback
+            capturedVoiceContextSnippet = voiceProbe.contextSnippet
             voiceRecorder.requestConsentOrStart(
                 sourceText: nil,
-                contextSnippet: windowContext
+                contextSnippet: voiceProbe.contextSnippet
             )
         }
     }
@@ -961,6 +1034,9 @@ final class FloatingPanelController {
         capturedVoiceSnapshot = nil
         capturedVoicePID = nil
         capturedVoiceContextSnippet = nil
+        capturedVoiceAnchorBounds = nil
+        capturedVoiceAnchorIsWindowFallback = false
+        activeVoiceHUDAnchorSession = nil
         voiceTriggeredByHold = false
         hideVoiceHUD()
     }
@@ -969,7 +1045,9 @@ final class FloatingPanelController {
         guard let voiceRecorder else { return }
         let voiceSnapshot = capturedVoiceSnapshot
         let voicePID = capturedVoicePID
-        let voiceAnchorBounds = voiceSnapshot?.selectionBoundsAppKit ?? lastPillAnchorRect
+        let voiceAnchorBounds = voiceSnapshot?.selectionBoundsAppKit ?? capturedVoiceAnchorBounds ?? lastPillAnchorRect
+        let toastAnchorBounds = capturedVoiceAnchorBounds
+        let toastIsWindowFallback = capturedVoiceAnchorIsWindowFallback
         voiceTriggeredByHold = false
 
         Task { @MainActor [weak self] in
@@ -980,6 +1058,9 @@ final class FloatingPanelController {
                 self.capturedVoiceSnapshot = nil
                 self.capturedVoicePID = nil
                 self.capturedVoiceContextSnippet = nil
+                self.capturedVoiceAnchorBounds = nil
+                self.capturedVoiceAnchorIsWindowFallback = false
+                self.activeVoiceHUDAnchorSession = nil
                 self.hideVoiceHUD()
 
                 if let voiceSnapshot {
@@ -1014,18 +1095,33 @@ final class FloatingPanelController {
                         do {
                             try self.replacer.insertDictatedText(spoken, expectedPID: voicePID)
                             self.suppressProactiveUntil = Date().addingTimeInterval(1.5)
-                            self.showToast("Inserted via SayKey · ⌘Z to undo")
+                            self.showToast(
+                                "Inserted via SayKey · ⌘Z to undo",
+                                near: toastAnchorBounds,
+                                isWindowFallback: toastIsWindowFallback,
+                                preferVoiceAnchor: true
+                            )
                         } catch {
                             let pb = NSPasteboard.general
                             pb.clearContents()
                             pb.setString(spoken, forType: .string)
-                            self.showToast("Copied transcript — target app changed")
+                            self.showToast(
+                                "Copied transcript — target app changed",
+                                near: toastAnchorBounds,
+                                isWindowFallback: toastIsWindowFallback,
+                                preferVoiceAnchor: true
+                            )
                         }
                     } else {
                         let pb = NSPasteboard.general
                         pb.clearContents()
                         pb.setString(spoken, forType: .string)
-                        self.showToast("Copied SayKey transcript")
+                        self.showToast(
+                            "Copied SayKey transcript",
+                            near: toastAnchorBounds,
+                            isWindowFallback: toastIsWindowFallback,
+                            preferVoiceAnchor: true
+                        )
                     }
                 }
 
@@ -1043,10 +1139,10 @@ final class FloatingPanelController {
         }
         hidePill()
         hideProactiveChip()
-        showOrUpdateVoiceHUD(state: state, near: capturedVoiceSnapshot?.selectionBoundsAppKit)
+        showOrUpdateVoiceHUD(state: state)
     }
 
-    private func showOrUpdateVoiceHUD(state: MacVoiceHUDState, near selectionBounds: CGRect?) {
+    private func showOrUpdateVoiceHUD(state: MacVoiceHUDState) {
         let cfg = voiceConfigManager?.activeConfig ?? .macOSDefault
         let holdKeyLabel = voiceTriggeredByHold ? cfg.triggerMode.shortKeyLabel : nil
         let rootView = VoiceHUDView(
@@ -1068,14 +1164,14 @@ final class FloatingPanelController {
             hosting.rootView = rootView
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
-            let origin = panelOrigin(near: selectionBounds ?? lastPillAnchorRect, size: size, preferAbove: false)
+            let origin = pinnedVoiceHUDOrigin(for: size)
             panel.setFrame(NSRect(origin: origin, size: size), display: true)
             panel.orderFrontRegardless()
         } else {
             let hosting = FirstMouseHostingView(rootView: viewOrFallback(rootView))
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
-            let origin = panelOrigin(near: selectionBounds ?? lastPillAnchorRect, size: size, preferAbove: false)
+            let origin = pinnedVoiceHUDOrigin(for: size)
             let panel = NonActivatingPanel(contentRect: NSRect(origin: origin, size: size))
             hosting.frame = NSRect(origin: .zero, size: size)
             panel.contentView = hosting
@@ -1085,6 +1181,34 @@ final class FloatingPanelController {
         }
 
         updateKeyInterceptorForVoiceHUD(state: state)
+    }
+
+    private func pinnedVoiceHUDOrigin(for size: CGSize) -> CGPoint {
+        if let existing = activeVoiceHUDAnchorSession {
+            return FloatingPanelGeometry.origin(for: size, in: existing)
+        }
+
+        let anchorBounds = capturedVoiceAnchorBounds
+        let targetScreen: NSScreen?
+        if let anchorBounds {
+            let center = CGPoint(x: anchorBounds.midX, y: anchorBounds.midY)
+            targetScreen = NSScreen.screens.first { $0.frame.contains(center) }
+                ?? NSScreen.screens.first { $0.frame.intersects(anchorBounds) }
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+        } else {
+            targetScreen = NSScreen.main ?? NSScreen.screens.first
+        }
+        let visible = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let session = FloatingPanelGeometry.makeVoiceHUDSession(
+            inputBounds: anchorBounds,
+            isWindowFallback: capturedVoiceAnchorIsWindowFallback,
+            initialSize: size,
+            visibleFrame: visible
+        )
+        activeVoiceHUDAnchorSession = session
+        return FloatingPanelGeometry.origin(for: size, in: session)
     }
 
     private func viewOrFallback(_ view: VoiceHUDView) -> VoiceHUDView {
@@ -1123,6 +1247,7 @@ final class FloatingPanelController {
 
     private func hideVoiceHUD() {
         voiceHUDPanel?.orderOut(nil)
+        activeVoiceHUDAnchorSession = nil
         if !session.state.isVisible {
             keyInterceptor?.stop()
         }
@@ -1291,12 +1416,40 @@ final class FloatingPanelController {
         lastPillAnchorRect = nil
     }
 
-    private func showToast(_ message: String) {
+    private func showToast(
+        _ message: String,
+        near anchorBounds: CGRect? = nil,
+        isWindowFallback: Bool = false,
+        preferVoiceAnchor: Bool = false
+    ) {
         toastHideWorkItem?.cancel()
         let hosting = NSHostingView(rootView: StatusToastHUDView(message: message))
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
-        let origin = panelOrigin(near: nil, size: size, preferAbove: true)
+
+        let origin: CGPoint
+        if anchorBounds != nil || preferVoiceAnchor {
+            let targetScreen: NSScreen?
+            if let anchorBounds {
+                let center = CGPoint(x: anchorBounds.midX, y: anchorBounds.midY)
+                targetScreen = NSScreen.screens.first { $0.frame.contains(center) }
+                    ?? NSScreen.screens.first { $0.frame.intersects(anchorBounds) }
+                    ?? NSScreen.main
+                    ?? NSScreen.screens.first
+            } else {
+                targetScreen = NSScreen.main ?? NSScreen.screens.first
+            }
+            let visible = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            let toastSession = FloatingPanelGeometry.makeVoiceHUDSession(
+                inputBounds: anchorBounds,
+                isWindowFallback: isWindowFallback,
+                initialSize: size,
+                visibleFrame: visible
+            )
+            origin = FloatingPanelGeometry.origin(for: size, in: toastSession)
+        } else {
+            origin = panelOrigin(near: nil, size: size, preferAbove: true)
+        }
 
         if let panel = toastPanel {
             hosting.frame = NSRect(origin: .zero, size: size)

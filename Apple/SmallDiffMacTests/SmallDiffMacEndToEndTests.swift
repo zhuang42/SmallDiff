@@ -424,6 +424,67 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertEqual(insertedTexts, ["I", "love"])
     }
 
+    func testVoiceHUDAnchorsAboveFocusedInputBoxAndNeverFollowsMouse() {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let hudSize = CGSize(width: 428, height: 184)
+
+        // 1. Bottom chat composer input box (e.g. Antigravity / Slack / Chrome):
+        // HUD MUST sit directly ABOVE the input box and horizontally centered over it.
+        let composerBox = CGRect(x: 240, y: 54, width: 760, height: 88)
+        let composerSession = FloatingPanelGeometry.makeVoiceHUDSession(
+            inputBounds: composerBox,
+            isWindowFallback: false,
+            initialSize: hudSize,
+            visibleFrame: visible
+        )
+        let composerOrigin = FloatingPanelGeometry.origin(for: hudSize, in: composerSession)
+        XCTAssertEqual(composerSession.placement, .aboveAnchor)
+        XCTAssertGreaterThanOrEqual(composerOrigin.y, composerBox.maxY + FloatingPanelGeometry.anchorGap - 0.5)
+        XCTAssertEqual(composerOrigin.x, composerBox.midX - hudSize.width / 2, accuracy: 0.5)
+
+        // Growing live captions (taller HUD) must keep the bottom edge pinned right above the input box (grow upward).
+        let tallerHUD = CGSize(width: 428, height: 236)
+        let grownOrigin = FloatingPanelGeometry.origin(for: tallerHUD, in: composerSession)
+        XCTAssertEqual(grownOrigin.y, composerOrigin.y, accuracy: 0.5)
+        XCTAssertEqual(grownOrigin.x, composerOrigin.x, accuracy: 0.5)
+
+        // 2. Right-edge input box must clamp strictly inside visibleFrame with zero right clipping.
+        let rightEdgeInput = CGRect(x: 1180, y: 80, width: 240, height: 48)
+        let rightSession = FloatingPanelGeometry.makeVoiceHUDSession(
+            inputBounds: rightEdgeInput,
+            isWindowFallback: false,
+            initialSize: hudSize,
+            visibleFrame: visible
+        )
+        let rightOrigin = FloatingPanelGeometry.origin(for: hudSize, in: rightSession)
+        XCTAssertLessThanOrEqual(rightOrigin.x + hudSize.width, visible.maxX - FloatingPanelGeometry.screenMargin + 0.5)
+
+        // 3. Caret near very top of screen must automatically flip below the caret.
+        let topCaret = CGRect(x: 320, y: 830, width: 2, height: 20)
+        let topSession = FloatingPanelGeometry.makeVoiceHUDSession(
+            inputBounds: topCaret,
+            isWindowFallback: false,
+            initialSize: hudSize,
+            visibleFrame: visible
+        )
+        let topOrigin = FloatingPanelGeometry.origin(for: hudSize, in: topSession)
+        XCTAssertEqual(topSession.placement, .belowAnchor)
+        XCTAssertLessThanOrEqual(topOrigin.y + hudSize.height, topCaret.minY - FloatingPanelGeometry.anchorGap + 0.5)
+
+        // 4. Focused window fallback anchors cleanly at bottom-center of the focused window.
+        let focusedWindow = CGRect(x: 100, y: 40, width: 1000, height: 760)
+        let winSession = FloatingPanelGeometry.makeVoiceHUDSession(
+            inputBounds: focusedWindow,
+            isWindowFallback: true,
+            initialSize: hudSize,
+            visibleFrame: visible
+        )
+        let winOrigin = FloatingPanelGeometry.origin(for: hudSize, in: winSession)
+        XCTAssertEqual(winSession.placement, .aboveAnchor)
+        XCTAssertEqual(winOrigin.x, focusedWindow.midX - hudSize.width / 2, accuracy: 0.5)
+        XCTAssertGreaterThan(winOrigin.y, focusedWindow.minY)
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

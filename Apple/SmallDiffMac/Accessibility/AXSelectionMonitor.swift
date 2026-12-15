@@ -582,18 +582,23 @@ final class AXSelectionMonitor {
         }
     }
 
-    /// Reads a short, privacy-safe local context snippet (frontmost app name + focused window title +
-    /// at most ±200 characters around the caret inside non-secure editable inputs) so `ContextTermExtractor`
-    /// can harvest high-signal filenames/code identifiers for Gemini's zero-cost `custom_vocabulary`
-    /// without ever transmitting prose, passwords, URLs, or secrets.
+    struct MacVoiceAnchorProbe {
+        let contextSnippet: String?
+        let anchorBoundsAppKit: CGRect?
+        let isWindowFallback: Bool
+    }
+
+    /// Reads both a privacy-safe local context snippet (frontmost app name + focused window title +
+    /// at most ±200 characters around the caret inside non-secure editable inputs) AND the AppKit screen
+    /// bounds of the focused input box / caret (falling back to the focused window frame — never the mouse).
     @MainActor
-    func probeVoiceContextSnippetSync() -> String? {
+    func probeVoiceAnchorAndContextSync() -> MacVoiceAnchorProbe {
         let context = ProbeContext.captureCurrent()
         guard !context.isSecureEventInput,
               AccessibilityPermissions.isTrusted(prompt: false),
               let pid = context.frontmostPID,
               pid != selfPID else {
-            return nil
+            return MacVoiceAnchorProbe(contextSnippet: nil, anchorBoundsAppKit: nil, isWindowFallback: false)
         }
 
         return axQueue.sync {
@@ -605,6 +610,7 @@ final class AXSelectionMonitor {
             let appElement = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(appElement, 0.25)
 
+            var windowFrameQuartz: CGRect?
             var focusedWindowRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
                let focusedWindowRef,
@@ -614,13 +620,41 @@ final class AXSelectionMonitor {
                    !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     pieces.append(String(title.prefix(160)))
                 }
+                if let winRect = Self.copyElementFrame(windowElement),
+                   winRect.width >= 120, winRect.height >= 80 {
+                    windowFrameQuartz = winRect
+                }
             }
 
-            if let element = copyFocusedElement(for: pid) {
+            var resolvedAnchorAppKit: CGRect?
+            var usedWindowFallback = false
+
+            var focusedElement = copyFocusedElement(for: pid)
+            if focusedElement == nil {
+                if enableWebAccessibilityOnce(pid: pid) {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    focusedElement = copyFocusedElement(for: pid)
+                }
+            } else if let initial = focusedElement {
+                let initialRole = Self.copyStringAttribute(initial, attribute: kAXRoleAttribute as CFString) ?? ""
+                if (initialRole == "AXWebArea" || initialRole == (kAXWindowRole as String) || initialRole == (kAXGroupRole as String)),
+                   resolveEditableElement(from: initial, role: initialRole) == nil,
+                   enableWebAccessibilityOnce(pid: pid) {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    if let refreshed = copyFocusedElement(for: pid) {
+                        focusedElement = refreshed
+                    }
+                }
+            }
+
+            if let element = focusedElement {
                 AXUIElementSetMessagingTimeout(element, 0.25)
                 if !isSecureTextElement(element) {
                     let role = Self.copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
-                    if let editableHost = resolveEditableElement(from: element, role: role),
+                    let editableHost = resolveEditableElement(from: element, role: role)
+                    let hostElement = editableHost ?? element
+
+                    if let editableHost,
                        !isSecureTextElement(editableHost),
                        let rawValue = Self.copyStringAttribute(editableHost, attribute: kAXValueAttribute as CFString),
                        !rawValue.isEmpty {
@@ -636,12 +670,115 @@ final class AXSelectionMonitor {
                             pieces.append(windowSlice)
                         }
                     }
+
+                    // 1. Read exact caret bounds (range or Chromium/Electron text marker).
+                    let caretRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
+                        ?? Self.copyRangeAttribute(hostElement, attribute: kAXSelectedTextRangeAttribute as CFString)
+                    let markerRange = Self.copyAnyAttribute(element, attribute: "AXSelectedTextMarkerRange" as CFString)
+                        ?? Self.copyAnyAttribute(hostElement, attribute: "AXSelectedTextMarkerRange" as CFString)
+
+                    let rawCaretQuartz = caretRange.flatMap {
+                        Self.copyBoundsForRange(element, range: $0) ?? Self.copyBoundsForRange(hostElement, range: $0)
+                    } ?? markerRange.flatMap {
+                        Self.copyBoundsForTextMarkerRange(element, markerRange: $0)
+                            ?? Self.copyBoundsForTextMarkerRange(hostElement, markerRange: $0)
+                    }
+
+                    let validCaretQuartz: CGRect? = rawCaretQuartz.flatMap { rect in
+                        guard rect.height > 0, (rect.origin.x != 0 || rect.origin.y != 0) else { return nil }
+                        if let win = windowFrameQuartz,
+                           !win.insetBy(dx: -16, dy: -16).contains(CGPoint(x: rect.midX, y: rect.midY)) {
+                            return nil
+                        }
+                        return rect
+                    }
+
+                    // 2. Read focused input box frame (validating it actually sits inside the focused window).
+                    let rawInputQuartz = Self.copyElementFrame(hostElement) ?? Self.copyElementFrame(element)
+                    let validInputQuartz: CGRect? = rawInputQuartz.flatMap { rect in
+                        guard rect.width >= 24, rect.height >= 14 else { return nil }
+                        if let win = windowFrameQuartz,
+                           !win.insetBy(dx: -16, dy: -16).intersects(rect) {
+                            return nil
+                        }
+                        return rect
+                    }
+
+                    let nonInputContainerRoles: Set<String> = [
+                        "AXWebArea",
+                        kAXWindowRole as String,
+                        kAXApplicationRole as String,
+                        "AXScrollArea",
+                        "AXSplitGroup",
+                        "AXToolbar",
+                        "AXMenuBar"
+                    ]
+
+                    if editableHost != nil {
+                        if let inputQuartz = validInputQuartz, inputQuartz.height <= 220 {
+                            // Compact input box (chat composer, search field, textarea, Messages, Slack):
+                            // anchor cleanly directly to the input box itself so the HUD sits above it.
+                            resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
+                                inputQuartz,
+                                primaryScreenHeight: context.primaryScreenHeight
+                            )
+                        } else if let caretQuartz = validCaretQuartz {
+                            // Tall multi-line editor (TextEdit, Notes, VS Code): anchor directly to the caret.
+                            resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
+                                caretQuartz,
+                                primaryScreenHeight: context.primaryScreenHeight
+                            )
+                        } else if let inputQuartz = validInputQuartz {
+                            // Tall editor with no exposed caret bounds: anchor near the top writing line.
+                            let inputAppKit = Self.convertQuartzRectToAppKit(
+                                inputQuartz,
+                                primaryScreenHeight: context.primaryScreenHeight
+                            )
+                            resolvedAnchorAppKit = CGRect(
+                                x: inputAppKit.minX,
+                                y: max(inputAppKit.minY, inputAppKit.maxY - 40),
+                                width: inputAppKit.width,
+                                height: min(40, inputAppKit.height)
+                            )
+                        }
+                    } else if let caretQuartz = validCaretQuartz {
+                        resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
+                            caretQuartz,
+                            primaryScreenHeight: context.primaryScreenHeight
+                        )
+                    } else if let inputQuartz = validInputQuartz,
+                              inputQuartz.height <= 220,
+                              !nonInputContainerRoles.contains(role) {
+                        // Custom ARIA / Electron input widget that didn't expose AXEditable yet,
+                        // but has a real compact input box frame inside the focused window.
+                        resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
+                            inputQuartz,
+                            primaryScreenHeight: context.primaryScreenHeight
+                        )
+                    }
                 }
             }
 
+            if resolvedAnchorAppKit == nil, let windowFrameQuartz {
+                resolvedAnchorAppKit = Self.convertQuartzRectToAppKit(
+                    windowFrameQuartz,
+                    primaryScreenHeight: context.primaryScreenHeight
+                )
+                usedWindowFallback = true
+            }
+
             let combined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            return combined.isEmpty ? nil : combined
+            return MacVoiceAnchorProbe(
+                contextSnippet: combined.isEmpty ? nil : combined,
+                anchorBoundsAppKit: resolvedAnchorAppKit,
+                isWindowFallback: usedWindowFallback
+            )
         }
+    }
+
+    @MainActor
+    func probeVoiceContextSnippetSync() -> String? {
+        probeVoiceAnchorAndContextSync().contextSnippet
     }
 
     private func handleActivatedApp(_ app: NSRunningApplication) {
