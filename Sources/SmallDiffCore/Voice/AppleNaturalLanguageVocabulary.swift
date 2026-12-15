@@ -53,9 +53,10 @@ public enum AppleNaturalLanguageVocabulary {
         return results
     }
 
-    /// Returns exact named-entity spans (`personalName`, `organizationName`, `placeName`),
-    /// unknown-OOV spans (`.otherWord`, e.g. foreign transliterations like `"申科"` / `"特灵"`),
-    /// and non-function-word content spans detected by Apple's on-device `NLTagger`.
+    /// Returns exact named-entity spans (`personalName`, `organizationName`, `placeName`) via
+    /// Apple's on-device `NLTagger(.nameType)` (supported for both English and Simplified Chinese),
+    /// plus OOV/content POS spans ONLY when `NLTagger.availableTagSchemes` actually supports `.lexicalClass`
+    /// for the dominant language (preventing spurious `.otherWord` tags on Chinese function words like `"跟"`).
     public static func entityAndOOVSpans(in text: String) -> (
         namedEntities: [Range<String.Index>],
         oovSpans: [Range<String.Index>],
@@ -79,53 +80,62 @@ public enum AppleNaturalLanguageVocabulary {
             return true
         }
 
-        // Gather OOV (.otherWord) and non-function-word token spans via NLTagger(.nameTypeOrLexicalClass)
-        // so unknown transliterations stop cleanly at verbs, particles, conjunctions, and common nouns.
         var oovSpans: [Range<String.Index>] = []
         var contentTokenSpans: [Range<String.Index>] = []
-        let posTagger = NLTagger(tagSchemes: [.nameTypeOrLexicalClass])
-        posTagger.string = text
-        let stopTags: Set<NLTag> = [
-            .verb, .preposition, .conjunction, .particle, .pronoun,
-            .adverb, .determiner, .interjection, .classifier, .number
-        ]
-        posTagger.enumerateTags(
-            in: text.startIndex..<text.endIndex,
-            unit: .word,
-            scheme: .nameTypeOrLexicalClass,
-            options: [.omitPunctuation, .omitWhitespace, .joinNames]
-        ) { tag, range in
-            guard let tag else { return true }
-            if tag == .otherWord || nerTags.contains(tag) {
-                oovSpans.append(range)
+        let dominantLang = nerTagger.dominantLanguage ?? .undetermined
+        let supportsLexicalPOS = dominantLang != .undetermined
+            && NLTagger.availableTagSchemes(for: .word, language: dominantLang).contains(.lexicalClass)
+
+        if supportsLexicalPOS {
+            let posTagger = NLTagger(tagSchemes: [.nameTypeOrLexicalClass])
+            posTagger.string = text
+            let stopTags: Set<NLTag> = [
+                .verb, .preposition, .conjunction, .particle, .pronoun,
+                .adverb, .determiner, .interjection, .classifier, .number
+            ]
+            posTagger.enumerateTags(
+                in: text.startIndex..<text.endIndex,
+                unit: .word,
+                scheme: .nameTypeOrLexicalClass,
+                options: [.omitPunctuation, .omitWhitespace, .joinNames]
+            ) { tag, range in
+                guard let tag else { return true }
+                if tag == .otherWord || nerTags.contains(tag) {
+                    oovSpans.append(range)
+                }
+                if !stopTags.contains(tag) {
+                    contentTokenSpans.append(range)
+                }
+                return true
             }
-            if !stopTags.contains(tag) {
-                contentTokenSpans.append(range)
-            }
-            return true
         }
 
         return (namedEntities, oovSpans, contentTokenSpans)
     }
 
-    /// Compact `NLTagger` diagnostic string for eval traces (never used in scoring).
+    /// Compact `NLTagger(.nameType)` + `NLTokenizer` diagnostic string for eval traces (never used in scoring).
     public static func debugTagSummary(in text: String) -> String {
         guard !text.isEmpty else { return "" }
-        let tagger = NLTagger(tagSchemes: [.nameTypeOrLexicalClass])
+        let tagger = NLTagger(tagSchemes: [.nameType])
         tagger.string = text
-        var parts: [String] = []
+        let lang = tagger.dominantLanguage?.rawValue ?? "und"
+        let hasLex = tagger.dominantLanguage.map {
+            NLTagger.availableTagSchemes(for: .word, language: $0).contains(.lexicalClass)
+        } ?? false
+        var nerParts: [String] = []
         tagger.enumerateTags(
             in: text.startIndex..<text.endIndex,
             unit: .word,
-            scheme: .nameTypeOrLexicalClass,
+            scheme: .nameType,
             options: [.omitPunctuation, .omitWhitespace, .joinNames]
         ) { tag, range in
-            let token = String(text[range])
-            let tagName = tag?.rawValue ?? "nil"
-            parts.append("\(token):\(tagName)")
+            if let tag, tag != .otherWord {
+                nerParts.append("\(text[range]):\(tag.rawValue)")
+            }
             return true
         }
-        return parts.joined(separator: " ")
+        let toks = tokenizeWords(text).joined(separator: "|")
+        return "lang=\(lang) lexPOS=\(hasLex) NER=[\(nerParts.joined(separator: ", "))] TOK=[\(toks)]"
     }
 
     /// Language-aware word segmentation via Apple's native `NLTokenizer(unit: .word)` (EN + ZH).
