@@ -439,8 +439,9 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         return url
     }
 
-    /// Returns unique, non-empty biasing terms, placing context-ranked adaptive terms first
-    /// followed by any legacy manually-confirmed `lexicon` entries (`allowCloud == true`).
+    /// Returns unique, non-empty biasing terms, placing any legacy manually-confirmed `lexicon`
+    /// entries (`allowCloud == true`) followed by context-ranked adaptive terms (for zero-config users
+    /// with an empty manual lexicon, ranked adaptive terms occupy positions 0..<limit).
     public func cloudApprovedKeywords(mergingContextTerms contextTerms: [String] = [], limit: Int = 50) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -453,12 +454,12 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
             }
         }
 
-        for term in contextTerms {
-            appendIfNew(term)
-            if result.count >= limit { break }
-        }
         for entry in lexicon where entry.allowCloud {
             appendIfNew(entry.canonical)
+            if result.count >= limit { break }
+        }
+        for term in contextTerms {
+            appendIfNew(term)
             if result.count >= limit { break }
         }
         return result
