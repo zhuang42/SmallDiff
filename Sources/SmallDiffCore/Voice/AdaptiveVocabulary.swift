@@ -803,7 +803,8 @@ public enum PostDictationEditLearner {
             return []
         }
 
-        let spans = entitySpans?(editedSlice) ?? ([], [], [])
+        let spans: (namedEntities: [Range<String.Index>], oovSpans: [Range<String.Index>], contentTokenSpans: [Range<String.Index>]) =
+            entitySpans?(editedSlice) ?? (namedEntities: [], oovSpans: [], contentTokenSpans: [])
         let tokenRanges = locateTokenRanges(tokens: tokenize(editedSlice), in: editedSlice)
 
         var extracted: [String] = []
