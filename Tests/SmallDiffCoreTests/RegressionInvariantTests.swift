@@ -628,5 +628,73 @@ final class RegressionInvariantTests: XCTestCase {
             ubiquitousRank,
             "INV-17 PMI: App-specific rare term ('徐汇园区', 4 hits) must outrank ubiquitous cross-app noise ('GenericDashboard', 16 hits)"
         )
+
+        // 9. PostDictationEditLearner v2 anti-pollution + phonetic entity recovery + high-precision contextual gating.
+        XCTAssertTrue(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "我觉得这个方案挺好的",
+                updatedFieldText: "我觉得这个方案非常不错"
+            ).isEmpty,
+            "INV-17: Everyday Chinese synonym rewrites must not pollute vocabulary"
+        )
+        XCTAssertTrue(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "大概下午三点左右发给你",
+                updatedFieldText: "大概下午四点半左右发给你"
+            ).isEmpty,
+            "INV-17: Chinese time edits must not pollute vocabulary"
+        )
+        XCTAssertTrue(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "请帮我看一下这个文档",
+                updatedFieldText: "麻烦帮我核对一下这份文档"
+            ).isEmpty,
+            "INV-17: Chinese prose rewrites must not pollute vocabulary"
+        )
+        XCTAssertTrue(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "sounds great thanks for checking",
+                updatedFieldText: "Sounds great, thanks for checking!"
+            ).isEmpty,
+            "INV-17: Sentence-initial ordinary capitalization must not pollute vocabulary"
+        )
+        XCTAssertTrue(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "I have finish the report already",
+                updatedFieldText: "I have finished the report already"
+            ).isEmpty,
+            "INV-17: Simple English inflections must not pollute vocabulary"
+        )
+        XCTAssertEqual(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "This process is based on the salt of the lytes in ether",
+                updatedFieldText: "This process is based on the salt of the alkaloids in ether"
+            ),
+            ["alkaloids"],
+            "INV-17: Rare English phonetic domain fixes must be learned"
+        )
+        #if canImport(NaturalLanguage)
+        XCTAssertEqual(
+            PostDictationEditLearner.extractCorrectedTerms(
+                insertedText: "徐永浩以雷霆万钧之事缔造了一场震撼的秒杀之作",
+                updatedFieldText: "徐永昊以雷霆万钧之事缔造了一场震撼的秒杀之作"
+            ),
+            ["徐永昊"],
+            "INV-17: Chinese homophone fix must recover full proper noun ('徐永昊') instead of chopped tail ('永昊')"
+        )
+        #endif
+
+        // High-precision contextual gating must return ONLY live + topic/app user corrections, never padding with Safari noise.
+        let gatedVSCode = store.rankTerms(
+            for: vscodeContext,
+            limit: 30,
+            requireContextualSignal: true,
+            now: now
+        )
+        XCTAssertEqual(
+            Set(gatedVSCode),
+            Set(["DictationTranscriber", "SmallDiffCore", "AnalysisContext"]),
+            "INV-17: High-precision contextual gating must not pad Apple hints with unrelated background terms"
+        )
     }
 }

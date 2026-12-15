@@ -280,12 +280,14 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
     }
 
     /// Context-aware ACT-R + PMI ranking for speech biasing.
-    /// Produces the top `limit` terms tailored to the current app, workspace/topic, and visible window:
-    /// - Google Gemini Live 1: call with `limit: 1_000`
-    /// - Apple On-Device (`SpeechAnalyzer` `DictationTranscriber`): call with `limit: 100`
+    /// Produces up to `limit` terms tailored to the current app, workspace/topic, and visible window:
+    /// - Google Gemini Live 1: `limit: 1_000`
+    /// - Apple On-Device (`SpeechAnalyzer` `DictationTranscriber`): `requireContextualSignal: true` avoids
+    ///   padding irrelevant background distractors that dilute Apple's phrase hints and add FST latency.
     public func rankTerms(
         for context: VocabularyContext = VocabularyContext(),
         limit: Int = 1_000,
+        requireContextualSignal: Bool = false,
         now: Date = Date()
     ) -> [String] {
         guard limit > 0 else { return [] }
@@ -361,6 +363,8 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
             let baseAct = Self.actrBaseLevel(entry, now: now, includeVisualFocus: inLive)
             let pWord = (Double(entry.hits) + 1.0) / marginalDenom
             var spread = 0.0
+            var matchedApp = false
+            var matchedTopic = false
 
             // Smoothed Positive PMI for current app: ln(P(w | app) / P(w))
             if let appID, appTotal > 0, let cApp = entry.appHits[appID], cApp > 0 {
@@ -368,6 +372,7 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
                 let pmiApp = log(pGivenApp / pWord)
                 if pmiApp > 0 {
                     spread += pmiApp
+                    matchedApp = true
                 }
             }
 
@@ -394,6 +399,7 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
                 }
                 if top1 > 0 {
                     spread += top1 + 0.25 * (top2 + top3)
+                    matchedTopic = true
                 }
             }
 
@@ -405,6 +411,20 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
             // Empirical Bayes ASR-miss log-odds from explicit user corrections
             if entry.correctionHits > 0 {
                 spread += Self.correctionMissLogOdds(correctionHits: entry.correctionHits)
+            }
+
+            if requireContextualSignal {
+                // High-precision unpadded biasing for Apple DictationTranscriber:
+                // keep ONLY terms currently visible on screen OR explicitly user-corrected in this topic/app
+                // (or recently corrected when no app/topic metadata is present), preventing background
+                // windowContext distractors from diluting Apple's FST phrase boost or adding latency.
+                let ageSec = now.timeIntervalSince(entry.lastSeenAt)
+                let isActiveTopicCorrection = entry.correctionHits > 0 && matchedTopic
+                let isRecentAppCorrection = entry.correctionHits > 0 && matchedApp && ageSec <= 7 * 86_400
+                let isRecentGlobalCorrection = entry.correctionHits > 0 && appID == nil && topicKeys.isEmpty && ageSec <= 86_400
+                guard inLive || isActiveTopicCorrection || isRecentAppCorrection || isRecentGlobalCorrection else {
+                    continue
+                }
             }
 
             scored.append((entry.term, key, baseAct + spread))
@@ -587,18 +607,36 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
 }
 
 /// Passively learns corrected terms when a user edits a freshly dictated phrase
-/// (e.g. `"Say Key"` -> `"SayKey"`, `"跟蓝周说一下"` -> `"跟蓝舟说一下"` -> `"蓝舟"`).
+/// (e.g. `"Say Key"` -> `"SayKey"`, `"徐永浩..."` -> `"徐永昊..."` -> `"徐永昊"`).
 ///
-/// Bitter-Lesson design: accepts a pluggable word tokenizer (Apple's native `NLTokenizer(unit: .word)`
-/// on macOS/iOS for zero-heuristic English + Chinese segmentation) and runs a minimal LCS diff.
+/// Empirically validated design (zero hand-crafted stopword dictionaries):
+/// 1. **CJK Phonetic + `NLTagger` Entity Path**: isolates character-level edits, gates them on
+///    Foundation Pinyin phonetic similarity (`applyingTransform(.toLatin)` >= 0.65) so everyday
+///    prose rewrites (`"请"` -> `"麻烦"`, `"三点"` -> `"四点半"`) produce 0% vocabulary pollution,
+///    then recovers full proper-noun spans via on-device `NLTagger(.nameType)` + non-function-word
+///    token boundaries instead of chopping off surnames.
+/// 2. **Latin Token Path**: learns spacing/casing merges, proper nouns/code tokens (excluding pure
+///    sentence-initial capitalization like `"sounds"` -> `"Sounds"`), and rare phonetic fixes while
+///    rejecting simple English inflections (`"go"` -> `"goes"`, `"finish"` -> `"finished"`).
 public enum PostDictationEditLearner {
     public typealias WordTokenizer = (String) -> [String]
+    public typealias EntitySpanProvider = (String) -> (
+        namedEntities: [Range<String.Index>],
+        oovSpans: [Range<String.Index>],
+        contentTokenSpans: [Range<String.Index>]
+    )
+
+    private static let trimPunctuation = CharacterSet(
+        charactersIn: ",.;:!?\"'`()[]{}<>，。！？；：（）【】《》“”‘’、"
+    )
+    private static let cjkNumeralTimeChars = Set("零一二三四五六七八九十百千万亿两半点分秒年月日周号0123456789")
 
     public static func extractCorrectedTerms(
         insertedText: String,
         updatedFieldText: String,
         limit: Int = 6,
-        tokenize: WordTokenizer? = nil
+        tokenize: WordTokenizer? = nil,
+        entitySpans: EntitySpanProvider? = nil
     ) -> [String] {
         let original = insertedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullUpdated = updatedFieldText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -607,24 +645,26 @@ public enum PostDictationEditLearner {
         let editedSlice = isolateEditedSlice(inserted: original, updatedField: fullUpdated)
         guard !editedSlice.isEmpty, editedSlice != original else { return [] }
 
-        let tokenizer = tokenize ?? Self.defaultTokenize
-        let origTokens = tokenizer(original)
-        let editTokens = tokenizer(editedSlice)
-        guard !origTokens.isEmpty, !editTokens.isEmpty else { return [] }
-
-        // Compute LCS of word tokens to isolate localized edits without fragile string heuristics.
-        let ops = diffTokens(origTokens, editTokens)
-        let equalCount = ops.reduce(0) { acc, op in
-            if case .equal = op { return acc + 1 }
-            return acc
+        let effectiveTokenizer: WordTokenizer
+        if let tokenize {
+            effectiveTokenizer = tokenize
+        } else {
+            #if canImport(NaturalLanguage)
+            effectiveTokenizer = AppleNaturalLanguageVocabulary.tokenizeWords
+            #else
+            effectiveTokenizer = Self.defaultTokenize
+            #endif
         }
-        // Require the user actually edited THIS utterance rather than clearing/pasting an unrelated text.
-        // Exception: very short single-term utterances (1-2 tokens) replaced cleanly (e.g. "Say Key" -> "SayKey").
-        let maxTokens = max(origTokens.count, editTokens.count)
-        let compactSame = compactNormalized(original) == compactNormalized(editedSlice)
-        let overlapRatio = Double(equalCount) / Double(max(1, maxTokens))
-        if maxTokens > 2 && overlapRatio < 0.35 && !compactSame {
-            return []
+
+        let effectiveEntitySpans: EntitySpanProvider?
+        if let entitySpans {
+            effectiveEntitySpans = entitySpans
+        } else {
+            #if canImport(NaturalLanguage)
+            effectiveEntitySpans = AppleNaturalLanguageVocabulary.entityAndOOVSpans
+            #else
+            effectiveEntitySpans = nil
+            #endif
         }
 
         var results: [String] = []
@@ -633,7 +673,7 @@ public enum PostDictationEditLearner {
         func accept(_ raw: String) {
             let trimmed = raw
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: ",.;:!?\"'`()[]{}<>，。！？；：（）【】《》“”‘’、"))
+                .trimmingCharacters(in: trimPunctuation)
             guard !trimmed.isEmpty, results.count < limit else { return }
             guard ContextTermExtractor.isSafeVocabularyTerm(trimmed) else { return }
             if seen.insert(trimmed.lowercased()).inserted {
@@ -641,22 +681,151 @@ public enum PostDictationEditLearner {
             }
         }
 
-        // Walk contiguous delete+insert hunks: a localized 1-3 token replacement is a direct correction.
+        // Path A: CJK character-level phonetic homophone + NLTagger full-entity recovery
+        if editedSlice.unicodeScalars.contains(where: isCJKScalar) {
+            for candidate in extractCJKPhoneticCorrections(
+                original: original,
+                editedSlice: editedSlice,
+                tokenize: effectiveTokenizer,
+                entitySpans: effectiveEntitySpans
+            ) {
+                accept(candidate)
+            }
+        }
+
+        // Path B: Latin / English token-level LCS correction recovery
+        let origTokens = effectiveTokenizer(original)
+        let editTokens = effectiveTokenizer(editedSlice)
+        if !origTokens.isEmpty, !editTokens.isEmpty {
+            let ops = diffTokens(origTokens, editTokens)
+            let equalCount = ops.reduce(0) { acc, op in
+                if case .equal = op { return acc + 1 }
+                return acc
+            }
+            let maxTokens = max(origTokens.count, editTokens.count)
+            let compactSame = compactNormalized(original) == compactNormalized(editedSlice)
+            let overlapRatio = Double(equalCount) / Double(max(1, maxTokens))
+            if maxTokens <= 2 || overlapRatio >= 0.35 || compactSame {
+                var i = 0
+                var editTokenIdx = 0
+                while i < ops.count {
+                    if case .equal = ops[i] {
+                        i += 1
+                        editTokenIdx += 1
+                        continue
+                    }
+                    let hunkInsertStartIdx = editTokenIdx
+                    var deleted: [String] = []
+                    var inserted: [String] = []
+                    while i < ops.count {
+                        switch ops[i] {
+                        case .delete(let tok):
+                            deleted.append(tok)
+                            i += 1
+                        case .insert(let tok):
+                            inserted.append(tok)
+                            editTokenIdx += 1
+                            i += 1
+                        case .equal:
+                            break
+                        }
+                        if i < ops.count, case .equal = ops[i] {
+                            break
+                        }
+                    }
+
+                    guard !deleted.isEmpty, !inserted.isEmpty else { continue }
+                    guard deleted.count <= 3, inserted.count <= 2 else { continue }
+
+                    let deletedPhrase = joinTokens(deleted)
+                    let insertedPhrase = joinTokens(inserted)
+                    guard deletedPhrase != insertedPhrase else { continue }
+                    // CJK hunks are handled by Path A's stricter phonetic + NLTagger pipeline.
+                    guard !insertedPhrase.unicodeScalars.contains(where: isCJKScalar) else { continue }
+
+                    let isCodeOrAcronym = ContextTermExtractor.isCodeOrAcronymToken(insertedPhrase)
+                    let sameLowerWord = deletedPhrase.lowercased() == insertedPhrase.lowercased()
+                    // Reject sentence-initial ordinary capitalization ("sounds" -> "Sounds")
+                    if sameLowerWord && inserted.count == 1 && hunkInsertStartIdx == 0 && !isCodeOrAcronym {
+                        continue
+                    }
+
+                    let isSpacingOrCasingFix = compactNormalized(deletedPhrase) == compactNormalized(insertedPhrase)
+                    let isProperNoun = inserted.contains(where: { tok in
+                        guard let first = tok.first, first.isUppercase else { return false }
+                        if hunkInsertStartIdx == 0 && sameLowerWord { return false }
+                        return true
+                    })
+                    let isRarePhoneticFix: Bool = {
+                        guard inserted.count == 1, insertedPhrase.count >= 7 else { return false }
+                        let dLow = deletedPhrase.lowercased()
+                        let iLow = insertedPhrase.lowercased()
+                        guard !isSimpleEnglishInflection(dLow, iLow) else { return false }
+                        let editSim = normalizedEditSimilarity(dLow, iLow)
+                        let skelSim = normalizedEditSimilarity(phoneticSkeleton(dLow), phoneticSkeleton(iLow))
+                        return max(editSim, skelSim) >= 0.50
+                    }()
+
+                    if isSpacingOrCasingFix || isCodeOrAcronym || isProperNoun || isRarePhoneticFix {
+                        accept(insertedPhrase)
+                    }
+                }
+            }
+        }
+
+        return results
+    }
+
+    // MARK: - CJK Character-Level Phonetic & NLTagger Entity Recovery
+
+    private static func extractCJKPhoneticCorrections(
+        original: String,
+        editedSlice: String,
+        tokenize: WordTokenizer,
+        entitySpans: EntitySpanProvider?
+    ) -> [String] {
+        let origIndexed = indexedNonNoiseChars(in: original)
+        let editIndexed = indexedNonNoiseChars(in: editedSlice)
+        guard !origIndexed.isEmpty, !editIndexed.isEmpty else { return [] }
+
+        let origStrs = origIndexed.map { String($0.char) }
+        let editStrs = editIndexed.map { String($0.char) }
+        let ops = diffTokens(origStrs, editStrs)
+        guard !ops.isEmpty else { return [] }
+
+        let equalCount = ops.reduce(0) { acc, op in
+            if case .equal = op { return acc + 1 }
+            return acc
+        }
+        let maxLen = max(origStrs.count, editStrs.count)
+        let overlapRatio = Double(equalCount) / Double(max(1, maxLen))
+        if maxLen > 6 && overlapRatio < 0.35 {
+            return []
+        }
+
+        let spans = entitySpans?(editedSlice) ?? ([], [], [])
+        let tokenRanges = locateTokenRanges(tokens: tokenize(editedSlice), in: editedSlice)
+
+        var extracted: [String] = []
         var i = 0
+        var editCursor = 0
         while i < ops.count {
             if case .equal = ops[i] {
                 i += 1
+                editCursor += 1
                 continue
             }
-            var deleted: [String] = []
-            var inserted: [String] = []
+            var delChars: [String] = []
+            var insChars: [String] = []
+            let insStartIdx = editCursor
             while i < ops.count {
                 switch ops[i] {
-                case .delete(let tok):
-                    deleted.append(tok)
+                case .delete(let ch):
+                    delChars.append(ch)
                     i += 1
-                case .insert(let tok):
-                    inserted.append(tok)
+                case .insert(let ch):
+                    insChars.append(ch)
+                    editCursor += 1
                     i += 1
                 case .equal:
                     break
@@ -665,28 +834,222 @@ public enum PostDictationEditLearner {
                     break
                 }
             }
+            let insEndIdx = editCursor
+            guard !delChars.isEmpty, !insChars.isEmpty else { continue }
+            guard delChars.count <= 6, insChars.count <= 6 else { continue }
 
-            guard !deleted.isEmpty, !inserted.isEmpty else { continue }
-            guard deleted.count <= 3, inserted.count <= 2 else { continue }
+            let delStr = delChars.joined()
+            let insStr = insChars.joined()
+            guard delStr != insStr else { continue }
+            guard insStr.unicodeScalars.contains(where: isCJKScalar) else { continue }
+            // Reject pure Chinese time/number edits ("三点" -> "四点半", "三百五十" -> "四百八十")
+            if insStr.allSatisfy({ cjkNumeralTimeChars.contains($0) }) { continue }
 
-            let deletedPhrase = joinTokens(deleted)
-            let insertedPhrase = joinTokens(inserted)
-            guard deletedPhrase != insertedPhrase else { continue }
+            // Strict Foundation Pinyin phonetic homophone gate (eliminates semantic prose rewrites!)
+            let pDel = phoneticLatin(delStr)
+            let pIns = phoneticLatin(insStr)
+            guard !pDel.isEmpty, !pIns.isEmpty else { continue }
+            let phoneticSim = normalizedEditSimilarity(pDel, pIns)
+            guard phoneticSim >= 0.65 else { continue }
 
-            // Learn when the edit is a casing/spacing merge (e.g. "Say Key" -> "SayKey"),
-            // a CJK word substitution (from NLTokenizer), a capitalized proper noun, or a code token.
-            let isSpacingOrCasingFix = compactNormalized(deletedPhrase) == compactNormalized(insertedPhrase)
-            let isCJKWordFix = insertedPhrase.unicodeScalars.contains(where: isCJKScalar)
-                && insertedPhrase.count >= 2 && insertedPhrase.count <= 8
-            let isProperOrCode = ContextTermExtractor.isCodeOrAcronymToken(insertedPhrase)
-                || inserted.contains(where: { $0.first?.isUppercase == true })
+            let changedRange = editIndexed[insStartIdx].index..<editedSlice.index(after: editIndexed[insEndIdx - 1].index)
+            if let recovered = recoverFullCJKEntity(
+                editedSlice: editedSlice,
+                changedRange: changedRange,
+                namedEntities: spans.namedEntities,
+                oovSpans: spans.oovSpans,
+                contentTokenSpans: spans.contentTokenSpans,
+                tokenRanges: tokenRanges
+            ) {
+                extracted.append(recovered)
+            }
+        }
+        return extracted
+    }
 
-            if isSpacingOrCasingFix || isCJKWordFix || isProperOrCode {
-                accept(insertedPhrase)
+    private static func recoverFullCJKEntity(
+        editedSlice: String,
+        changedRange: Range<String.Index>,
+        namedEntities: [Range<String.Index>],
+        oovSpans: [Range<String.Index>],
+        contentTokenSpans: [Range<String.Index>],
+        tokenRanges: [Range<String.Index>]
+    ) -> String? {
+        // Priority 1: Exact Apple NLTagger(.nameType) named-entity span overlapping the edited characters.
+        if let nerSpan = namedEntities.first(where: { $0.overlaps(changedRange) }) {
+            let candidate = String(editedSlice[nerSpan]).trimmingCharacters(in: trimPunctuation)
+            if candidate.count >= 2 && candidate.count <= 8 {
+                return candidate
             }
         }
 
-        return results
+        // Priority 2: Contiguous token span overlapping the edit, plus immediately adjacent 1-char
+        // surname/prefix or OOV transliteration fragments bounded strictly by NLTagger POS/OOV tags
+        // (never absorbs 2-char common nouns like "记者" or function words like "跟"/"将"/"和").
+        let overlappingTokens = tokenRanges.enumerated().filter { $0.element.overlaps(changedRange) }
+        if let firstHit = overlappingTokens.first, let lastHit = overlappingTokens.last {
+            var loIdx = firstHit.offset
+            var hiIdx = lastHit.offset
+            let hasPOSTags = !contentTokenSpans.isEmpty
+
+            func isContentAllowed(_ r: Range<String.Index>) -> Bool {
+                hasPOSTags ? contentTokenSpans.contains(where: { $0.overlaps(r) }) : true
+            }
+            func isOOV(_ r: Range<String.Index>) -> Bool {
+                oovSpans.contains(where: { $0.overlaps(r) })
+            }
+
+            // Expand left: absorb a contiguous 1-char surname/prefix (e.g. "朱"+"圣祎", "徐"+"永昊",
+            // "杨"+"锋", "哈"+"特灵", "庞"+"清") when POS-tagged as non-function word, OR a 2-char OOV
+            // fragment (never a common 2-char noun like "记者" or "天降").
+            while loIdx > 0 {
+                let prevRange = tokenRanges[loIdx - 1]
+                let curLo = tokenRanges[loIdx].lowerBound
+                guard prevRange.upperBound == curLo else { break }
+                let prevText = String(editedSlice[prevRange])
+                guard prevText.unicodeScalars.allSatisfy(isCJKScalar) else { break }
+                guard isContentAllowed(prevRange) else { break }
+
+                let curLen = editedSlice.distance(from: curLo, to: tokenRanges[hiIdx].upperBound)
+                let prevLen = prevText.count
+                let mergedLen = curLen + prevLen
+                guard mergedLen <= 4 else { break }
+
+                if prevLen == 1 {
+                    // Without POS tags (non-Apple host), only merge left into a 1-char token so a
+                    // preposition like "跟" is never attached to an already-complete 2-char token.
+                    guard hasPOSTags || curLen == 1 else { break }
+                    loIdx -= 1
+                } else if prevLen == 2 && curLen <= 2 && isOOV(prevRange) {
+                    loIdx -= 1
+                } else {
+                    break
+                }
+            }
+
+            // Expand right: absorb a contiguous 1-char tail when curLen == 1 (e.g. "李"+"斯"+"达")
+            // OR a contiguous 1-2 char OOV transliteration tail (e.g. "萨维"+"申科").
+            while hiIdx + 1 < tokenRanges.count {
+                let nextRange = tokenRanges[hiIdx + 1]
+                let curHi = tokenRanges[hiIdx].upperBound
+                guard curHi == nextRange.lowerBound else { break }
+                let nextText = String(editedSlice[nextRange])
+                guard nextText.unicodeScalars.allSatisfy(isCJKScalar) else { break }
+                guard isContentAllowed(nextRange) else { break }
+
+                let curLen = editedSlice.distance(from: tokenRanges[loIdx].lowerBound, to: curHi)
+                let nextLen = nextText.count
+                let mergedLen = curLen + nextLen
+                guard mergedLen <= 4 else { break }
+
+                if curLen == 1 && nextLen == 1 {
+                    hiIdx += 1
+                } else if nextLen == 1 && hasPOSTags && curLen <= 2 && changedRange.upperBound >= curHi {
+                    hiIdx += 1
+                } else if nextLen <= 2 && isOOV(nextRange) && changedRange.upperBound >= curHi {
+                    hiIdx += 1
+                } else {
+                    break
+                }
+            }
+
+            let merged = String(editedSlice[tokenRanges[loIdx].lowerBound..<tokenRanges[hiIdx].upperBound])
+                .trimmingCharacters(in: trimPunctuation)
+            if merged.count >= 2 && merged.count <= 8 {
+                return merged
+            }
+        }
+
+        let fallback = String(editedSlice[changedRange]).trimmingCharacters(in: trimPunctuation)
+        return (fallback.count >= 2 && fallback.count <= 8) ? fallback : nil
+    }
+
+    private static func indexedNonNoiseChars(in text: String) -> [(char: Character, index: String.Index)] {
+        var out: [(Character, String.Index)] = []
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let ch = text[idx]
+            let isNoise = ch.unicodeScalars.allSatisfy {
+                CharacterSet.whitespacesAndNewlines.contains($0)
+                    || CharacterSet.punctuationCharacters.contains($0)
+                    || CharacterSet.symbols.contains($0)
+            }
+            if !isNoise {
+                out.append((ch, idx))
+            }
+            idx = text.index(after: idx)
+        }
+        return out
+    }
+
+    private static func locateTokenRanges(tokens: [String], in text: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var searchStart = text.startIndex
+        for tok in tokens {
+            guard !tok.isEmpty, searchStart < text.endIndex else { continue }
+            if let r = text.range(of: tok, range: searchStart..<text.endIndex) {
+                ranges.append(r)
+                searchStart = r.upperBound
+            }
+        }
+        return ranges
+    }
+
+    /// Built-in Foundation Pinyin / Latin phonetic transliteration (zero external dependencies).
+    private static func phoneticLatin(_ text: String) -> String {
+        let latin = text.applyingTransform(.toLatin, reverse: false) ?? text
+        let stripped = latin.applyingTransform(.stripDiacritics, reverse: false) ?? latin
+        return String(stripped.lowercased().unicodeScalars.filter { CharacterSet.lowercaseLetters.contains($0) }.map(Character.init))
+    }
+
+    /// Phonetic consonant skeleton collapsing voiced/unvoiced ASR confusions (`d/t`, `b/p`, `g/k`, `v/f`, `z/s`).
+    private static func phoneticSkeleton(_ word: String) -> String {
+        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y", "h"]
+        var out: [Character] = []
+        for ch in word.lowercased() where ch.isLetter && !vowels.contains(ch) {
+            let mapped: Character
+            switch ch {
+            case "d": mapped = "t"
+            case "b": mapped = "p"
+            case "g", "c", "q": mapped = "k"
+            case "v": mapped = "f"
+            case "z": mapped = "s"
+            default: mapped = ch
+            }
+            if out.last != mapped {
+                out.append(mapped)
+            }
+        }
+        return out.isEmpty ? word.lowercased() : String(out)
+    }
+
+    private static func isSimpleEnglishInflection(_ a: String, _ b: String) -> Bool {
+        let shorter = a.count <= b.count ? a : b
+        let longer = a.count <= b.count ? b : a
+        guard longer.hasPrefix(shorter), shorter.count >= 2 else { return false }
+        let suffix = String(longer.dropFirst(shorter.count))
+        return ["s", "es", "ed", "d", "ing", "er", "est", "ly"].contains(suffix)
+    }
+
+    private static func normalizedEditSimilarity(_ a: String, _ b: String) -> Double {
+        let ca = Array(a)
+        let cb = Array(b)
+        let maxLen = max(ca.count, cb.count)
+        guard maxLen > 0 else { return 0 }
+        let n = ca.count
+        let m = cb.count
+        var dp = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+        for i in 0...n { dp[i][0] = i }
+        for j in 0...m { dp[0][j] = j }
+        if n > 0 && m > 0 {
+            for i in 1...n {
+                for j in 1...m {
+                    let cost = (ca[i - 1] == cb[j - 1]) ? 0 : 1
+                    dp[i][j] = min(dp[i - 1][j - 1] + cost, min(dp[i - 1][j] + 1, dp[i][j - 1] + 1))
+                }
+            }
+        }
+        return max(0.0, 1.0 - Double(dp[n][m]) / Double(maxLen))
     }
 
     // MARK: - Minimal Token LCS & Slicing
@@ -700,7 +1063,6 @@ public enum PostDictationEditLearner {
     private static func diffTokens(_ a: [String], _ b: [String]) -> [TokenOp] {
         let m = a.count
         let n = b.count
-        // Guard pathological huge inputs.
         guard m <= 200, n <= 200 else { return [] }
 
         var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
@@ -759,7 +1121,7 @@ public enum PostDictationEditLearner {
         return String(updatedField.suffix(tailLen))
     }
 
-    /// Fallback cross-platform tokenizer when `NLTokenizer` is not provided (e.g. Linux tests).
+    /// Fallback cross-platform tokenizer when `NLTokenizer` is not provided.
     private static func defaultTokenize(_ text: String) -> [String] {
         var tokens: [String] = []
         var current = ""
