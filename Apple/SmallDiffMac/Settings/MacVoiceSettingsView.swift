@@ -335,12 +335,12 @@ struct MacVoiceSettingsView: View {
             baseURLString: baseURLString,
             modelName: modelName,
             transcriptionMode: transcriptionMode,
-            triggerMode: voiceConfigManager.activeConfig.triggerMode,
             simplifiedChinesePreferred: simplifiedChinesePreferred,
             reuseRefineAPIKey: true,
             autoShareToKeyboard: true,
             timeoutSeconds: 25,
-            lexicon: lexicon
+            lexicon: lexicon,
+            triggerMode: voiceConfigManager.activeConfig.triggerMode
         )
     }
 
