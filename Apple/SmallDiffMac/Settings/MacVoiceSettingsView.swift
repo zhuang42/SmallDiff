@@ -175,7 +175,7 @@ struct MacVoiceSettingsView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 14))
                     .foregroundStyle(.green)
-                Text("100% offline via Apple Dictation / Speech. Audio never leaves your Mac.")
+                Text("100% offline via Apple SpeechAnalyzer. Audio never leaves your Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

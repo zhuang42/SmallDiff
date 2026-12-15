@@ -51,7 +51,7 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
         case .openAICompatibleASR:
             return "Groq Whisper, local whisper.cpp, or custom /audio/transcriptions"
         case .appleOnDevice:
-            return "100% offline Apple SpeechAnalyzer / Speech · zero API key"
+            return "100% offline Apple SpeechAnalyzer · zero API key"
         }
     }
 

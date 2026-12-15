@@ -131,7 +131,7 @@ struct VoiceDraftView: View {
                     recorder.dismissCloudConsent()
                 }
             } message: {
-                Text("Your spoken audio (and cloud-enabled lexicon terms) will be sent to \(recorder.pendingCloudConsentDestination ?? "the configured cloud API") for real-time bilingual transcription. SmallDiff never saves audio to disk.")
+                Text("Your spoken audio (and local adaptive vocabulary hints) will be sent to \(recorder.pendingCloudConsentDestination ?? "the configured cloud API") for real-time bilingual transcription. SmallDiff never saves audio to disk.")
             }
             .onAppear {
                 activeConfig = voiceConfigManager.activeConfig
@@ -216,11 +216,11 @@ struct VoiceDraftView: View {
                         }
                     }
 
-                    let cloudTerms = activeConfig.cloudApprovedKeywords().count
                     let capability = activeConfig.engine.supportsLiveStreaming ? "实时流式 · 中英混杂" : "中英混杂"
+                    let vocabTag = activeConfig.adaptiveVocabularyEnabled ? " · Auto vocab" : ""
                     Text(activeConfig.engine.requiresNetwork
-                         ? "\(capability) · \(cloudTerms) lexicon \(cloudTerms == 1 ? "term" : "terms")"
-                         : "Offline Apple Speech · 1 language per turn")
+                         ? "\(capability)\(vocabTag)"
+                         : "Offline Apple SpeechAnalyzer\(vocabTag)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

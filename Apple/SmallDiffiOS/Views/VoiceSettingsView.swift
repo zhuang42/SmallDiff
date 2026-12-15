@@ -65,7 +65,7 @@ struct VoiceSettingsView: View {
                 if engine.requiresNetwork {
                     Text("Real-time mixed ZH+EN captions and single-pass voice editing. Automatically shares your Gemini key with English Refine.")
                 } else {
-                    Text("100% offline via Apple Dictation / Speech. Audio never leaves your iPhone.")
+                    Text("100% offline via Apple SpeechAnalyzer. Audio never leaves your iPhone.")
                 }
             }
 
