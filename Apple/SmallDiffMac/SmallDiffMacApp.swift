@@ -50,7 +50,8 @@ final class SmallDiffMacCoordinator {
     var activeConfig: ServiceConfig
     var activeVoiceConfig: VoiceServiceConfig
     var launchAtLogin: Bool = LoginItemManager.isEnabled
-    var selectedMainTab: SmallDiffMainTab = .overview
+    var selectedMainTab: SmallDiffMainTab = .general
+    var isTryItPresented: Bool = false
 
     var onStatusChanged: (() -> Void)?
 
@@ -61,7 +62,7 @@ final class SmallDiffMacCoordinator {
     private var hotkeyManager: GlobalHotkeyManager?
 
     var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.4"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.5"
     }
 
     var menuStatusHeadline: String {
@@ -259,9 +260,19 @@ final class SmallDiffMacCoordinator {
         onStatusChanged?()
     }
 
+    func setVoiceTriggerMode(_ mode: VoiceTriggerMode) {
+        var updated = voiceConfigManager.activeConfig
+        guard updated.triggerMode != mode else { return }
+        updated.triggerMode = mode
+        try? voiceConfigManager.save(config: updated)
+        activeVoiceConfig = voiceConfigManager.activeConfig
+        hotkeyManager?.updateVoiceTriggerMode(mode)
+        onStatusChanged?()
+    }
+
     func triggerManualRefine() {
         guard isAccessibilityTrusted && isEnabled else {
-            showMainWindow(tab: .overview)
+            showMainWindow(tab: .general)
             return
         }
         panelController.triggerRefineFromHotkey()
@@ -269,7 +280,7 @@ final class SmallDiffMacCoordinator {
 
     func triggerManualVoice() {
         guard isAccessibilityTrusted else {
-            showMainWindow(tab: .overview)
+            showMainWindow(tab: .general)
             return
         }
         panelController.triggerVoiceFromHotkey()
@@ -296,7 +307,12 @@ final class SmallDiffMacCoordinator {
         )
     }
 
-    func showMainWindow(tab: SmallDiffMainTab = .overview) {
+    func showTryItPlayground() {
+        showMainWindow(tab: .refine)
+        isTryItPresented = true
+    }
+
+    func showMainWindow(tab: SmallDiffMainTab = .general) {
         selectedMainTab = tab
         launchAtLogin = LoginItemManager.isEnabled
         refreshAccessibilityTrust()
@@ -312,7 +328,7 @@ final class SmallDiffMacCoordinator {
 
         let rootView = SmallDiffMainView(coordinator: self)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 580),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 490),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -452,13 +468,13 @@ final class SmallDiffMacAppDelegate: NSObject, NSApplicationDelegate {
         let hasShownWelcome = UserDefaults.standard.bool(forKey: hasCompletedWelcomeKey)
         if !coordinator.isAccessibilityTrusted || !hasShownWelcome {
             UserDefaults.standard.set(true, forKey: hasCompletedWelcomeKey)
-            coordinator.showMainWindow(tab: .overview)
+            coordinator.showMainWindow(tab: .general)
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !Self.isRunningUnitTests else { return false }
-        SmallDiffMacCoordinator.shared.showMainWindow(tab: .overview)
+        SmallDiffMacCoordinator.shared.showMainWindow(tab: .general)
         return true
     }
 
@@ -519,7 +535,7 @@ final class SmallDiffMacAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleMainMenuSettings() {
-        SmallDiffMacCoordinator.shared.showMainWindow(tab: .model)
+        SmallDiffMacCoordinator.shared.showMainWindow(tab: .general)
     }
 }
 

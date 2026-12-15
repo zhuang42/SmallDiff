@@ -37,7 +37,7 @@ struct ContentView: View {
                 voiceConfigManager: voiceConfigManager
             )
             .tabItem {
-                Label("Models", systemImage: "slider.horizontal.3")
+                Label("Settings", systemImage: "slider.horizontal.3")
             }
             .tag(SmallDiffiOSTab.models)
         }

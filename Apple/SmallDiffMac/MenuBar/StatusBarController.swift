@@ -270,11 +270,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func handleOpenSetup() {
-        coordinator.showMainWindow(tab: .overview)
+        coordinator.showMainWindow(tab: .general)
     }
 
     @objc private func handleOpenHome() {
-        coordinator.showMainWindow(tab: .overview)
+        coordinator.showMainWindow(tab: .general)
     }
 
     @objc private func handleOpenVoiceSettings() {
@@ -282,11 +282,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func handleOpenPlayground() {
-        coordinator.showMainWindow(tab: .playground)
+        coordinator.showTryItPlayground()
     }
 
     @objc private func handleOpenSettings() {
-        coordinator.showMainWindow(tab: .model)
+        coordinator.showMainWindow(tab: .refine)
     }
 
     @objc private func handleToggleLaunchAtLogin() {

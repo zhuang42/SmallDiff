@@ -1,17 +1,50 @@
 import SwiftUI
 import SmallDiffCore
 
+private enum IOSRefineProviderChoice: String, CaseIterable, Identifiable {
+    case gemini
+    case openAI
+    case macOllama
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .gemini: return "Google Gemini"
+        case .openAI: return "OpenAI"
+        case .macOllama: return "Mac Ollama"
+        case .custom: return "Custom API"
+        }
+    }
+
+    var providerKind: ProviderKind {
+        self == .macOllama ? .ollama : .openAICompatible
+    }
+
+    static func infer(from config: ServiceConfig) -> IOSRefineProviderChoice {
+        if config.provider == .ollama { return .macOllama }
+        let lower = config.baseURLString.lowercased()
+        if lower.contains("googleapis.com") { return .gemini }
+        if lower.contains("api.openai.com") { return .openAI }
+        return .custom
+    }
+}
+
+/// Distilled iOS Settings screen (3 crisp inset-grouped sections, zero duplicate pickers,
+/// zero clipped preset chips, and zero redundant Active Service readouts).
 struct IOSSettingsView: View {
     let configManager: ServiceConfigManager
     let voiceConfigManager: VoiceConfigManager
 
-    @State private var provider: ProviderKind
+    @State private var choice: IOSRefineProviderChoice
     @State private var baseURLString: String
     @State private var modelName: String
     @State private var apiKey: String
     @State private var defaultStyle: RefineStyle
     @State private var discoveredModels: [DiscoveredModel] = []
     @State private var isLoadingModels = false
+    @State private var showAdvanced = false
     @State private var isTesting = false
     @State private var statusMessage: String?
     @State private var isError = false
@@ -27,8 +60,7 @@ struct IOSSettingsView: View {
         self.configManager = configManager
         self.voiceConfigManager = voiceConfigManager
         let active = configManager.activeConfig
-        let safeProvider = ProviderKind.networkProviders.contains(active.provider) ? active.provider : .openAICompatible
-        _provider = State(initialValue: safeProvider)
+        _choice = State(initialValue: IOSRefineProviderChoice.infer(from: active))
         _baseURLString = State(initialValue: active.baseURLString)
         _modelName = State(initialValue: active.modelName)
         _apiKey = State(initialValue: configManager.readAPIKey() ?? "")
@@ -39,7 +71,7 @@ struct IOSSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                Section("SayKey Voice") {
                     NavigationLink {
                         VoiceSettingsView(
                             voiceConfigManager: voiceConfigManager,
@@ -50,23 +82,18 @@ struct IOSSettingsView: View {
                             Image(systemName: "waveform.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(Color.accentColor)
-                                .frame(width: 28)
+                                .frame(width: 26)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Cloud Voice & Lexicon")
-                                    .font(.body.weight(.semibold))
-                                let cloudCount = activeVoiceConfig.cloudApprovedKeywords().count
-                                Text("\(activeVoiceConfig.engine.displayName) · \(cloudCount) \(cloudCount == 1 ? "term" : "terms")")
+                                Text("Voice & Vocabulary")
+                                    .font(.body.weight(.medium))
+                                Text(voiceSummary)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
                         .padding(.vertical, 2)
                     }
-                } header: {
-                    Text("SayKey Voice Input")
-                } footer: {
-                    Text("One Google AI Studio API key powers both Google Gemini Live 1 real-time voice and Gemini 3.8 Flash English Refine.")
                 }
 
                 Section {
@@ -79,63 +106,32 @@ struct IOSSettingsView: View {
                     .onChange(of: defaultStyle) { _, newStyle in
                         configManager.updateDefaultStyle(newStyle)
                     }
-                } header: {
-                    Text("English Refine Style")
-                } footer: {
-                    Text("\(defaultStyle.shortDescription) You can also toggle Minimal / Native directly inside the keyboard preview.")
-                }
 
-                Section("Quick Presets") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(ServicePreset.iOSPresets) { preset in
-                                Button(preset.displayName) {
-                                    applyPreset(preset)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-
-                Section("Model Service") {
-                    Picker("Provider", selection: $provider) {
-                        ForEach(ProviderKind.networkProviders, id: \.self) { kind in
-                            Text(kind.displayName).tag(kind)
+                    Picker("Provider", selection: $choice) {
+                        ForEach(IOSRefineProviderChoice.allCases) { item in
+                            Text(item.title).tag(item)
                         }
                     }
-                    .onChange(of: provider) { _, newKind in
-                        discoveredModels = []
-                        if newKind == .ollama && baseURLString == ServiceConfig.iOSDefault.baseURLString {
-                            baseURLString = ServicePreset.lanOllama.config.baseURLString
-                            modelName = ServicePreset.lanOllama.config.modelName
-                        } else if newKind == .openAICompatible && baseURLString.contains(":11434") {
-                            baseURLString = ServiceConfig.iOSDefault.baseURLString
-                            modelName = ServiceConfig.iOSDefault.modelName
-                        }
+                    .onChange(of: choice) { _, next in
+                        applyChoice(next)
                     }
 
-                    TextField("Server URL", text: $baseURLString)
+                    if choice == .macOllama || choice == .custom {
+                        TextField(
+                            choice == .macOllama ? "http://192.168.1.10:11434" : "Server URL",
+                            text: $baseURLString
+                        )
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    HStack {
-                        TextField("Model Name", text: $modelName)
+                        modelFieldRow
+                    }
+
+                    if choice != .macOllama {
+                        SecureField(apiKeyPlaceholder, text: $apiKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-
-                        Button(action: fetchModels) {
-                            if isLoadingModels {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                        }
-                        .disabled(isLoadingModels)
-                        .accessibilityLabel("Fetch Available Models")
                     }
 
                     if !discoveredModels.isEmpty {
@@ -146,24 +142,30 @@ struct IOSSettingsView: View {
                         }
                     }
 
-                    SecureField(
-                        baseURLString.lowercased().contains("googleapis.com")
-                            ? "Gemini API Key (AIza…, shared with Voice)"
-                            : "API Key (Optional, Keychain)",
-                        text: $apiKey
-                    )
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
+                    DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                        if choice == .gemini || choice == .openAI {
+                            TextField("Server URL", text: $baseURLString)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
 
-                if provider == .ollama {
-                    Section("Mac LAN Ollama Setup") {
-                        Text("Run Ollama on your Mac bound to your LAN interface (for example `OLLAMA_HOST=0.0.0.0:11434 ollama serve` or enable 'Expose Ollama to the network' in Ollama Settings), then enter `http://<Mac-LAN-IP>:11434`.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("Tapping Test & Save (or Fetch Models) runs in the foreground to trigger iOS's Local Network permission prompt so the keyboard extension can reach your Mac.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            modelFieldRow
+                        }
+
+                        Button("Reset Cloud Consents", role: .destructive) {
+                            configManager.resetConsents()
+                            voiceConfigManager.resetConsents()
+                            isError = false
+                            statusMessage = "Cleared saved cloud approvals."
+                        }
+                    }
+                } header: {
+                    Text("English Refine")
+                } footer: {
+                    if choice == .macOllama {
+                        Text("Expose Ollama on your Mac (`OLLAMA_HOST=0.0.0.0:11434`) and enter its LAN IP.")
+                    } else if choice == .gemini {
+                        Text("One Gemini API key works automatically for both SayKey Voice and English Refine.")
                     }
                 }
 
@@ -173,9 +175,10 @@ struct IOSSettingsView: View {
                             if isTesting {
                                 ProgressView()
                                     .padding(.trailing, 4)
-                                Text("Testing Connection…")
+                                Text("Testing…")
                             } else {
                                 Text("Test & Save")
+                                    .fontWeight(.semibold)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -187,26 +190,9 @@ struct IOSSettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(isError ? Color.red : Color.green)
                     }
-                } footer: {
-                    Text("If connection test fails, your active service is kept unchanged.")
-                }
-
-                Section("Active Service") {
-                    LabeledContent("Provider", value: configManager.activeConfig.provider.displayName)
-                    LabeledContent("Endpoint", value: configManager.activeConfig.displayDestination)
-                    LabeledContent("Model", value: configManager.activeConfig.modelName)
-                    LabeledContent("Style", value: defaultStyle.displayName)
-                }
-
-                Section("Privacy") {
-                    Button("Reset External Service Consents", role: .destructive) {
-                        configManager.resetConsents()
-                        isError = false
-                        statusMessage = "External service approvals cleared."
-                    }
                 }
             }
-            .navigationTitle("Models")
+            .navigationTitle("Settings")
             .onAppear {
                 voiceConfigManager.reloadFromStorage()
                 activeVoiceConfig = voiceConfigManager.activeConfig
@@ -214,19 +200,69 @@ struct IOSSettingsView: View {
         }
     }
 
-    private func applyPreset(_ preset: ServicePreset) {
-        let cfg = preset.config
-        provider = cfg.provider
-        baseURLString = cfg.baseURLString
-        modelName = cfg.modelName
+    private var modelFieldRow: some View {
+        HStack {
+            TextField("Model", text: $modelName)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+            Button(action: fetchModels) {
+                if isLoadingModels {
+                    ProgressView()
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .disabled(isLoadingModels)
+            .accessibilityLabel("Fetch Available Models")
+        }
+    }
+
+    private var voiceSummary: String {
+        let count = activeVoiceConfig.lexicon.count
+        if count == 0 {
+            return activeVoiceConfig.engine.displayName
+        }
+        return "\(activeVoiceConfig.engine.displayName) · \(count) \(count == 1 ? "term" : "terms")"
+    }
+
+    private var apiKeyPlaceholder: String {
+        switch choice {
+        case .gemini:
+            return "Gemini API Key (AIza…)"
+        case .openAI:
+            return "OpenAI API Key (sk-…)"
+        case .custom:
+            return "API Key (Keychain)"
+        case .macOllama:
+            return ""
+        }
+    }
+
+    private func applyChoice(_ next: IOSRefineProviderChoice) {
         discoveredModels = []
         statusMessage = nil
+        switch next {
+        case .gemini:
+            baseURLString = ServicePreset.googleGemini.config.baseURLString
+            modelName = ServicePreset.googleGemini.config.modelName
+        case .openAI:
+            baseURLString = ServicePreset.openAI.config.baseURLString
+            modelName = ServicePreset.openAI.config.modelName
+        case .macOllama:
+            if !baseURLString.contains(":11434") {
+                baseURLString = ServicePreset.lanOllama.config.baseURLString
+                modelName = ServicePreset.lanOllama.config.modelName
+            }
+        case .custom:
+            break
+        }
     }
 
     private func fetchModels() {
         isLoadingModels = true
         statusMessage = nil
-        let targetProvider = provider
+        let targetProvider = choice.providerKind
         let targetURL = baseURLString
         let draft = ServiceConfig(
             provider: targetProvider,
@@ -234,13 +270,14 @@ struct IOSSettingsView: View {
             modelName: modelName,
             defaultStyle: defaultStyle
         )
-        let key = apiKey
+        let key = choice == .macOllama ? "" : apiKey
+
         Task {
             if let validURL = draft.normalizedBaseURL,
                let probe = await LocalNetworkHelper.probeIfLocalNetwork(url: validURL),
                probe == .permissionDenied {
                 await MainActor.run {
-                    guard provider == targetProvider && baseURLString == targetURL else { return }
+                    guard choice.providerKind == targetProvider && baseURLString == targetURL else { return }
                     isLoadingModels = false
                     isError = true
                     statusMessage = "Local Network permission denied. Enable it in iOS Settings → Privacy & Security → Local Network."
@@ -250,7 +287,7 @@ struct IOSSettingsView: View {
 
             let result = await configManager.fetchAvailableModels(draftConfig: draft, draftAPIKey: key)
             await MainActor.run {
-                guard provider == targetProvider && baseURLString == targetURL else { return }
+                guard choice.providerKind == targetProvider && baseURLString == targetURL else { return }
                 isLoadingModels = false
                 switch result {
                 case .success(let models):
@@ -275,28 +312,23 @@ struct IOSSettingsView: View {
         statusMessage = nil
 
         let draft = ServiceConfig(
-            provider: provider,
+            provider: choice.providerKind,
             baseURLString: baseURLString,
             modelName: modelName,
             defaultStyle: defaultStyle
         )
-        let key = apiKey
+        let key = choice == .macOllama ? (configManager.readAPIKey() ?? "") : apiKey
 
         Task {
             if let validURL = draft.normalizedBaseURL,
                let probe = await LocalNetworkHelper.probeIfLocalNetwork(url: validURL) {
-                switch probe {
-                case .reachable:
-                    break
-                case .permissionDenied:
+                if probe == .permissionDenied {
                     await MainActor.run {
                         isTesting = false
                         isError = true
-                        statusMessage = "Local Network permission denied. Enable it in iOS Settings → Privacy & Security → Local Network. Active service unchanged."
+                        statusMessage = "Local Network permission denied. Enable it in iOS Settings → Privacy & Security → Local Network."
                     }
                     return
-                case .unreachable:
-                    break
                 }
             }
 
@@ -306,7 +338,7 @@ struct IOSSettingsView: View {
                 switch result {
                 case .success(let info):
                     isError = false
-                    statusMessage = "\(info.detail) Service updated."
+                    statusMessage = "\(info.detail) Saved."
                 case .failure(let error):
                     isError = true
                     statusMessage = "\(error.userMessage) Active service unchanged."

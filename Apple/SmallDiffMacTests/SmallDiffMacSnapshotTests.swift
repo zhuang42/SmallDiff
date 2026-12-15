@@ -304,17 +304,17 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             "Loading and Error popovers must maintain consistent height (got \(loadingSize.height) vs \(errorSize.height))"
         )
 
-        // 13–16. Control Center Window (Status Ready + Proactive ON, Permission Needed, Live Workbench, Model Settings)
+        // 13–16. Control Center Window (General Ready + Proactive ON, Permission Needed, Try It Sheet, Refine Settings)
         let coordinator = SmallDiffMacCoordinator()
         defer { coordinator.shutdown() }
 
         coordinator.trustStatus = .trusted
         coordinator.isEnabled = true
         coordinator.activeConfig.proactiveEnabled = true
-        coordinator.selectedMainTab = .overview
+        coordinator.selectedMainTab = .general
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 580),
+            size: CGSize(width: 540, height: 490),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "13_mac_control_center_status_dark.png"
@@ -322,17 +322,16 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
 
         coordinator.trustStatus = .untrusted
         coordinator.activeConfig.proactiveEnabled = false
-        coordinator.selectedMainTab = .overview
+        coordinator.selectedMainTab = .general
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 580),
+            size: CGSize(width: 540, height: 490),
             appearanceName: .aqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "14_mac_control_center_permission_light.png"
         )
 
         coordinator.trustStatus = .trusted
-        coordinator.selectedMainTab = .playground
         let wbOrig = "Please help me review this PR when you are convenient."
         let wbRev = "Could you take a look at this PR when you get a chance?"
         let wbOutcome: RefineOutcome = .refined(
@@ -341,23 +340,23 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             segments: WordDiffEngine.diff(original: wbOrig, revised: wbRev)
         )
         _ = try renderMacSnapshot(
-            SmallDiffMainView(
+            TryItPlaygroundView(
                 coordinator: coordinator,
-                initialWorkbenchDraft: wbOrig,
-                initialWorkbenchStyle: .native,
-                initialWorkbenchOutcome: wbOutcome,
-                initialWorkbenchLatencyMs: 310
+                initialDraft: wbOrig,
+                initialStyle: .native,
+                initialOutcome: wbOutcome,
+                initialLatencyMs: 310
             ),
-            size: CGSize(width: 580, height: 580),
+            size: CGSize(width: 560, height: 520),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "15_mac_workbench_native_dark.png"
         )
 
-        coordinator.selectedMainTab = .model
+        coordinator.selectedMainTab = .refine
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 580),
+            size: CGSize(width: 540, height: 490),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "16_mac_model_settings_dark.png"
@@ -441,13 +440,13 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         )
         XCTAssertEqual(voiceEditSize.width, loadingSize.width, accuracy: 1.0)
 
-        // 21. Control Center — SayKey Voice & Personal Lexicon Settings (Dark)
+        // 21. Control Center — Distilled SayKey Voice Settings (Dark)
         coordinator.trustStatus = .trusted
         coordinator.voiceConfigManager.installStarterLexiconIfEmpty()
         coordinator.selectedMainTab = .voice
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 580, height: 580),
+            size: CGSize(width: 540, height: 490),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "21_mac_control_center_voice_dark.png"

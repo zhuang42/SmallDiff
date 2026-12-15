@@ -132,7 +132,7 @@ jobs:
           echo "$SMOKE_OUT"
           echo "$SMOKE_OUT" | grep -q "statusItemReady=true"
           echo "$SMOKE_OUT" | grep -q "hasAppIcon=true"
-          echo "$SMOKE_OUT" | grep -q "version=0.5.4"
+          echo "$SMOKE_OUT" | grep -q "version=0.5.5"
           echo "$SMOKE_OUT" | grep -q "proactiveEnabled=false"
 
           mkdir -p dist
@@ -152,17 +152,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
-          NOTES="Rolling beta build from commit \`${SHORT_SHA}\` (SmallDiff v0.5.4 — SayKey Voice HUD & post-insertion toast now anchor directly above the focused input box / caret / window with pinned upward growth instead of chasing the mouse cursor, plus unified \`VoiceDictationSession\` for Google Gemini Transcribe Live 1 + cross-platform Apple On-Device \`SpeechAnalyzer\`/\`SFSpeechRecognizer\`, macOS \`Hold Right ⌥\` / \`Hold Fn\` Push-to-Talk, and default inline word diff \`INV-01\` / \`INV-02\`).\n\nInstall or update macOS Beta in one command on your Mac:\n\`\`\`bash\ncurl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install-mac-beta.sh | bash\n\`\`\`\n\nBenchmark Apple Intelligence & local Ollama models on your Mac:\n\`\`\`bash\n./scripts/run-mac-eval.sh\n\`\`\`"
+          NOTES="Rolling beta build from commit \`${SHORT_SHA}\` (SmallDiff v0.5.5 — Distilled Settings across macOS & iOS: 3-tab macOS Control Center \`General\` · \`Voice\` · \`Refine\` with direct shortcut editing, hidden healthy permission banner, clean 1-key Voice/Refine setup, Custom Vocabulary sheet, collapsed \`Advanced\` plumbing, input-box anchored SayKey Voice HUD \`INV-02\`, and default inline word diff \`INV-01\`).\n\nInstall or update macOS Beta in one command on your Mac:\n\`\`\`bash\ncurl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install-mac-beta.sh | bash\n\`\`\`\n\nBenchmark Apple Intelligence & local Ollama models on your Mac:\n\`\`\`bash\n./scripts/run-mac-eval.sh\n\`\`\`"
           if gh release view mac-beta >/dev/null 2>&1; then
             gh release upload mac-beta dist/SmallDiff-macOS-beta.zip --clobber
             gh release edit mac-beta \
-              --title "SmallDiff macOS Beta v0.5.4 (${SHORT_SHA})" \
+              --title "SmallDiff macOS Beta v0.5.5 (${SHORT_SHA})" \
               --notes "$(printf '%b' "$NOTES")" \
               --target main
           else
             gh release create mac-beta dist/SmallDiff-macOS-beta.zip \
               --prerelease \
-              --title "SmallDiff macOS Beta v0.5.4 (${SHORT_SHA})" \
+              --title "SmallDiff macOS Beta v0.5.5 (${SHORT_SHA})" \
               --notes "$(printf '%b' "$NOTES")" \
               --target main
           fi

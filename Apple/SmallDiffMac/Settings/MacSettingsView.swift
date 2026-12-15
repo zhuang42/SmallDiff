@@ -2,149 +2,157 @@ import AppKit
 import SwiftUI
 import SmallDiffCore
 
+private enum CloudRefinePreset: String, CaseIterable, Identifiable {
+    case gemini
+    case openAI
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .gemini: return "Google Gemini"
+        case .openAI: return "OpenAI"
+        case .custom: return "Custom"
+        }
+    }
+
+    static func infer(from baseURL: String) -> CloudRefinePreset {
+        let lower = baseURL.lowercased()
+        if lower.contains("googleapis.com") { return .gemini }
+        if lower.contains("api.openai.com") { return .openAI }
+        return .custom
+    }
+}
+
+/// Distilled macOS Refine settings panel.
+/// Eliminates duplicate Presets menu, redundant Currently Active card, and empty Ollama API Key field;
+/// shares the exact pinned `.bar` footer rhythm of `MacVoiceSettingsView`.
 struct MacSettingsView: View {
     let configManager: ServiceConfigManager
+    let voiceConfigManager: VoiceConfigManager?
+    @Binding var defaultStyle: RefineStyle
+    var onOpenTryIt: (() -> Void)? = nil
     var onActiveConfigUpdated: (() -> Void)? = nil
 
     @State private var provider: ProviderKind
+    @State private var cloudPreset: CloudRefinePreset
     @State private var baseURLString: String
     @State private var modelName: String
     @State private var apiKey: String
     @State private var discoveredModels: [DiscoveredModel] = []
     @State private var isLoadingModels = false
+    @State private var showAdvanced = false
     @State private var isTesting = false
     @State private var statusMessage: String?
     @State private var isError = false
     @State private var appleAvailability: AppleOnDeviceAvailability = MacHybridRefineClient.appleOnDeviceAvailability
 
-    private var availablePresets: [ServicePreset] {
-        MacHybridRefineClient.isAppleOnDeviceSupportedOnCurrentOS
-            ? ServicePreset.macPresets
-            : ServicePreset.macPresets.filter { $0 != .appleOnDevice }
-    }
-
-    init(configManager: ServiceConfigManager, onActiveConfigUpdated: (() -> Void)? = nil) {
+    init(
+        configManager: ServiceConfigManager,
+        voiceConfigManager: VoiceConfigManager? = nil,
+        defaultStyle: Binding<RefineStyle>? = nil,
+        onOpenTryIt: (() -> Void)? = nil,
+        onActiveConfigUpdated: (() -> Void)? = nil
+    ) {
         self.configManager = configManager
+        self.voiceConfigManager = voiceConfigManager
+        self._defaultStyle = defaultStyle ?? Binding(
+            get: { configManager.activeConfig.defaultStyle },
+            set: { configManager.updateDefaultStyle($0) }
+        )
+        self.onOpenTryIt = onOpenTryIt
         self.onActiveConfigUpdated = onActiveConfigUpdated
+
         let active = configManager.activeConfig
         _provider = State(initialValue: active.provider)
+        _cloudPreset = State(initialValue: CloudRefinePreset.infer(from: active.baseURLString))
         _baseURLString = State(initialValue: active.baseURLString)
         _modelName = State(initialValue: active.modelName)
         _apiKey = State(initialValue: configManager.readAPIKey() ?? "")
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                providerCardPicker
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    providerCardPicker
+                    styleRowCard
 
-                if provider == .appleOnDevice {
-                    appleOnDeviceSection
-                } else {
-                    networkEndpointSection
-                }
-
-                activeServiceSummary
-
-                if let statusMessage {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(isError ? Color.red : Color.green)
-                            .padding(.top, 1)
-                        Text(statusMessage)
-                            .font(.callout)
-                            .foregroundStyle(isError ? Color.red : Color.primary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if provider == .appleOnDevice {
+                        appleOnDeviceCard
+                    } else if provider == .ollama {
+                        ollamaCard
+                    } else {
+                        cloudAPICard
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        (isError ? Color.red : Color.green).opacity(0.08),
-                        in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
-                    )
-                }
 
-                HStack {
-                    Button("Reset External Consents") {
-                        configManager.resetConsents()
-                        isError = false
-                        statusMessage = "Cleared saved external service approvals."
+                    advancedCard
+
+                    if let statusMessage {
+                        statusBanner(message: statusMessage, isError: isError)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Spacer()
-
-                    Button(action: testAndSave) {
-                        if isTesting {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("Testing…")
-                            }
-                        } else {
-                            Text(provider == .appleOnDevice ? "Verify & Use On-Device" : "Test & Save")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isTesting)
                 }
-
-                Text("Connection test must succeed before switching. API keys are stored in Keychain; text is never saved.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(SmallDiffTokens.Spacing.pagePadding)
             }
-            .padding(SmallDiffTokens.Spacing.pagePadding)
+
+            Divider()
+
+            HStack {
+                if let onOpenTryIt {
+                    Button("Try It…", action: onOpenTryIt)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+
+                Spacer()
+
+                Button(action: testAndSave) {
+                    if isTesting {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Testing…")
+                        }
+                    } else {
+                        Text(provider == .appleOnDevice ? "Use On-Device" : "Test & Save")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isTesting)
+            }
+            .padding(.horizontal, SmallDiffTokens.Spacing.pagePadding)
+            .padding(.vertical, 10)
+            .background(.bar)
         }
         .task {
             appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
-            if provider == .ollama,
-               let url = ServiceConfig(provider: provider, baseURLString: baseURLString, modelName: modelName).normalizedBaseURL,
-               EndpointTrust.classify(url: url) == .loopback {
-                fetchModels(silentOnFailure: true)
-            }
         }
     }
 
+    // MARK: - 3-Engine Card Picker
+
     private var providerCardPicker: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text("Choose Engine")
-                    .font(.headline)
-                Spacer()
-                Menu("Presets") {
-                    ForEach(availablePresets) { preset in
-                        Button(preset.displayName) {
-                            applyPreset(preset)
-                        }
-                    }
-                }
-                .fixedSize()
-                .controlSize(.small)
-            }
+        HStack(spacing: 10) {
+            providerCard(
+                kind: .appleOnDevice,
+                title: "Apple Intelligence",
+                subtitle: appleAvailability.isReady ? "On-Device" : appleAvailability.badgeText,
+                icon: "cpu"
+            )
 
-            HStack(spacing: 10) {
-                providerCard(
-                    kind: .appleOnDevice,
-                    title: "Apple Intelligence",
-                    subtitle: appleAvailability.isReady ? "On-Device • Ready" : appleAvailability.badgeText,
-                    icon: "cpu"
-                )
+            providerCard(
+                kind: .ollama,
+                title: "Local Ollama",
+                subtitle: "On-Device",
+                icon: "desktopcomputer"
+            )
 
-                providerCard(
-                    kind: .ollama,
-                    title: "Local Ollama",
-                    subtitle: "On-Device • Local",
-                    icon: "desktopcomputer"
-                )
-
-                providerCard(
-                    kind: .openAICompatible,
-                    title: "Cloud API",
-                    subtitle: "Gemini / OpenAI",
-                    icon: "sparkles"
-                )
-            }
+            providerCard(
+                kind: .openAICompatible,
+                title: "Cloud API",
+                subtitle: "Gemini / OpenAI",
+                icon: "sparkles"
+            )
         }
     }
 
@@ -158,7 +166,7 @@ struct MacSettingsView: View {
         return Button {
             selectProvider(kind)
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Image(systemName: icon)
                         .font(.system(size: 14, weight: .semibold))
@@ -182,9 +190,7 @@ struct MacSettingsView: View {
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                isSelected
-                    ? Color.accentColor.opacity(0.11)
-                    : Color(nsColor: .controlBackgroundColor),
+                isSelected ? Color.accentColor.opacity(0.11) : Color(nsColor: .controlBackgroundColor),
                 in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
             )
             .overlay(
@@ -198,53 +204,29 @@ struct MacSettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private var appleOnDeviceSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("Apple Intelligence (FoundationModels)", systemImage: "cpu")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Text(appleAvailability.badgeText)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        (appleAvailability.isReady ? Color.green : Color.orange).opacity(0.16),
-                        in: Capsule()
-                    )
-                    .foregroundStyle(appleAvailability.isReady ? Color.green : Color.orange)
+    // MARK: - Default Style
+
+    private var styleRowCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text("Default Style")
+                    .font(.subheadline.weight(.medium))
+                Text(defaultStyle.shortDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-
-            Text(appleAvailability.detailMessage)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                if appleAvailability.canOpenAppleIntelligenceSettings {
-                    Button("Open Apple Intelligence Settings") {
-                        MacHybridRefineClient.openAppleIntelligenceSettings()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                Button("Re-check Availability") {
-                    appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                if !appleAvailability.isReady {
-                    Button("Use Local Ollama Instead") {
-                        selectProvider(.ollama)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+            Spacer(minLength: 8)
+            Picker("", selection: $defaultStyle) {
+                ForEach(RefineStyle.allCases) { style in
+                    Text(style.displayName).tag(style)
                 }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 152)
         }
-        .padding(SmallDiffTokens.Spacing.cardPadding)
+        .padding(12)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -255,62 +237,141 @@ struct MacSettingsView: View {
         )
     }
 
-    private var networkEndpointSection: some View {
+    // MARK: - Provider-Specific Minimal Forms
+
+    private var appleOnDeviceCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Server URL")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                TextField("http://127.0.0.1:11434", text: $baseURLString)
-                    .textFieldStyle(.roundedBorder)
+            HStack {
+                Label("Apple Intelligence", systemImage: "cpu")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(appleAvailability.badgeText)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        (appleAvailability.isReady ? Color.green : Color.orange).opacity(0.15),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(appleAvailability.isReady ? Color.green : Color.orange)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Model Name")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    TextField("gemma4:e4b", text: $modelName)
-                        .textFieldStyle(.roundedBorder)
+            Text(appleAvailability.detailMessage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
-                    Button(action: fetchModels) {
-                        HStack(spacing: 5) {
-                            if isLoadingModels {
-                                ProgressView().controlSize(.small)
-                                Text("Fetching…")
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                Text("Fetch Models")
-                            }
+            if !appleAvailability.isReady {
+                HStack(spacing: 8) {
+                    if appleAvailability.canOpenAppleIntelligenceSettings {
+                        Button("Open Settings") {
+                            MacHybridRefineClient.openAppleIntelligenceSettings()
                         }
-                        .frame(minWidth: 96)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .disabled(isLoadingModels)
+                    Button("Re-check") {
+                        appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
+            }
+        }
+        .padding(12)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var ollamaCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Model")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                TextField("gemma4:e4b", text: $modelName)
+                    .textFieldStyle(.roundedBorder)
+
+                Button(action: fetchModels) {
+                    if isLoadingModels {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLoadingModels)
+                .help("Fetch installed Ollama models")
             }
 
             if !discoveredModels.isEmpty {
-                Picker("Installed / Available Models", selection: $modelName) {
+                Picker("Installed Models", selection: $modelName) {
                     ForEach(discoveredModels) { model in
                         Text(model.displayLabel).tag(model.id)
                     }
                 }
-            } else if provider == .ollama {
-                Text("Recommended for Apple Silicon: `ollama pull gemma4:e4b` (fast) or `qwen3.5:9b` (16 GB+).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .font(.caption)
+            }
+        }
+        .padding(12)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var cloudAPICard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Picker("", selection: $cloudPreset) {
+                ForEach(CloudRefinePreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: cloudPreset) { _, next in
+                applyCloudPreset(next)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(baseURLString.lowercased().contains("googleapis.com")
-                     ? "Gemini API Key (shared with SayKey Voice)"
-                     : "API Key (Optional, stored in Keychain)")
+            if cloudPreset == .custom {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Server URL")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("https://api.example.com/v1", text: $baseURLString)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Model")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("model-id", text: $modelName)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 170)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3.5) {
+                Text(cloudPreset == .gemini ? "Gemini API Key" : (cloudPreset == .openAI ? "OpenAI API Key" : "API Key"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 SecureField(
-                    baseURLString.lowercased().contains("googleapis.com")
-                        ? "Paste Google AI Studio key (AIza…)"
-                        : "Leave empty for local Ollama",
+                    cloudPreset == .gemini
+                        ? "AIza… (shared automatically with SayKey Voice)"
+                        : (cloudPreset == .openAI ? "sk-…" : "Paste API Key (stored in Keychain)"),
                     text: $apiKey
                 )
                 .textFieldStyle(.roundedBorder)
@@ -327,21 +388,67 @@ struct MacSettingsView: View {
         )
     }
 
-    private var activeServiceSummary: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Currently Active")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("\(configManager.activeConfig.provider.displayName)  •  \(configManager.activeConfig.modelName)")
-                    .font(.callout.weight(.medium))
+    // MARK: - Advanced Disclosure
+
+    private var advancedCard: some View {
+        DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: 10) {
+                if provider == .ollama {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Server URL")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("http://127.0.0.1:11434", text: $baseURLString)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                } else if provider == .openAICompatible && cloudPreset != .custom {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Server URL")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("https://generativelanguage.googleapis.com/v1beta/openai", text: $baseURLString)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Model")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                TextField("gemini-3.8-flash", text: $modelName)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 146)
+                                Button(action: fetchModels) {
+                                    if isLoadingModels {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(isLoadingModels)
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Reset Cloud Consents", role: .destructive) {
+                        configManager.resetConsents()
+                        voiceConfigManager?.resetConsents()
+                        isError = false
+                        statusMessage = "Cleared saved cloud approvals."
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
-            Spacer()
-            Text(configManager.activeConfig.displayDestination)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+            .padding(.top, 8)
         }
-        .padding(11)
+        .font(.subheadline.weight(.medium))
+        .padding(12)
         .background(
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.card, style: .continuous)
@@ -352,66 +459,75 @@ struct MacSettingsView: View {
         )
     }
 
+    private func statusBanner(message: String, isError: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: isError ? "xmark.circle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(isError ? Color.red : Color.green)
+                .padding(.top, 1)
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(isError ? Color.red : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            (isError ? Color.red : Color.green).opacity(0.08),
+            in: RoundedRectangle(cornerRadius: SmallDiffTokens.Radius.control, style: .continuous)
+        )
+    }
+
+    // MARK: - Actions
+
     private func selectProvider(_ newKind: ProviderKind) {
         provider = newKind
         discoveredModels = []
         statusMessage = nil
-        applyDefaultIfPlaceholder(for: newKind)
-        if newKind == .appleOnDevice {
+        switch newKind {
+        case .appleOnDevice:
+            baseURLString = ServiceConfig.appleOnDeviceDefault.baseURLString
+            modelName = ServiceConfig.appleOnDeviceDefault.modelName
             appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
-        } else if newKind == .ollama {
-            fetchModels(silentOnFailure: true)
-        }
-    }
-
-    private func applyPreset(_ preset: ServicePreset) {
-        let cfg = preset.config
-        provider = cfg.provider
-        baseURLString = cfg.baseURLString
-        modelName = cfg.modelName
-        discoveredModels = []
-        statusMessage = nil
-        if cfg.provider == .ollama {
-            fetchModels(silentOnFailure: true)
-        } else if cfg.provider == .appleOnDevice {
-            appleAvailability = MacHybridRefineClient.appleOnDeviceAvailability
-        }
-    }
-
-    private func applyDefaultIfPlaceholder(for kind: ProviderKind) {
-        switch kind {
         case .ollama:
-            if baseURLString == ServiceConfig.iOSDefault.baseURLString || baseURLString == "apple://on-device" {
+            if !baseURLString.contains(":11434") {
                 baseURLString = ServiceConfig.macOSDefault.baseURLString
                 modelName = ServiceConfig.macOSDefault.modelName
             }
         case .openAICompatible:
-            if baseURLString == ServiceConfig.macOSDefault.baseURLString || baseURLString == "apple://on-device" {
-                baseURLString = ServiceConfig.iOSDefault.baseURLString
-                modelName = ServiceConfig.iOSDefault.modelName
+            if baseURLString == "apple://on-device" || baseURLString.contains(":11434") || baseURLString.isEmpty {
+                cloudPreset = .gemini
+                applyCloudPreset(.gemini)
+            } else {
+                cloudPreset = CloudRefinePreset.infer(from: baseURLString)
             }
-        case .appleOnDevice:
-            baseURLString = ServiceConfig.appleOnDeviceDefault.baseURLString
-            modelName = ServiceConfig.appleOnDeviceDefault.modelName
+        }
+    }
+
+    private func applyCloudPreset(_ preset: CloudRefinePreset) {
+        discoveredModels = []
+        statusMessage = nil
+        switch preset {
+        case .gemini:
+            baseURLString = ServicePreset.googleGemini.config.baseURLString
+            modelName = ServicePreset.googleGemini.config.modelName
+        case .openAI:
+            baseURLString = ServicePreset.openAI.config.baseURLString
+            modelName = ServicePreset.openAI.config.modelName
+        case .custom:
+            break
         }
     }
 
     private func fetchModels() {
-        fetchModels(silentOnFailure: false)
-    }
-
-    private func fetchModels(silentOnFailure: Bool) {
         isLoadingModels = true
-        if !silentOnFailure {
-            statusMessage = nil
-        }
+        statusMessage = nil
         let targetProvider = provider
         let targetURL = baseURLString
         let draft = ServiceConfig(
             provider: targetProvider,
             baseURLString: targetURL,
             modelName: modelName,
-            defaultStyle: configManager.activeConfig.defaultStyle
+            defaultStyle: defaultStyle
         )
         let key = apiKey
         Task {
@@ -423,21 +539,17 @@ struct MacSettingsView: View {
                 case .success(let models):
                     discoveredModels = models
                     if let first = models.first, !models.contains(where: { $0.id == modelName }) {
-                        if modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || silentOnFailure {
+                        if modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             modelName = first.id
                         }
                     }
-                    if !silentOnFailure {
-                        isError = models.isEmpty
-                        statusMessage = models.isEmpty
-                            ? "Connected, but no models were returned."
-                            : "Found \(models.count) available model(s)."
-                    }
+                    isError = models.isEmpty
+                    statusMessage = models.isEmpty
+                        ? "Connected, but no models were returned."
+                        : "Found \(models.count) available model(s)."
                 case .failure(let error):
-                    if !silentOnFailure {
-                        isError = true
-                        statusMessage = error.userMessage
-                    }
+                    isError = true
+                    statusMessage = error.userMessage
                 }
             }
         }
@@ -450,10 +562,11 @@ struct MacSettingsView: View {
             provider: provider,
             baseURLString: baseURLString,
             modelName: modelName,
-            defaultStyle: configManager.activeConfig.defaultStyle,
-            proactiveEnabled: configManager.activeConfig.proactiveEnabled
+            defaultStyle: defaultStyle,
+            proactiveEnabled: configManager.activeConfig.proactiveEnabled && (provider == .appleOnDevice || (ServiceConfig(provider: provider, baseURLString: baseURLString, modelName: modelName).normalizedBaseURL.map { EndpointTrust.classify(url: $0) == .loopback } ?? false))
         )
-        let key = apiKey
+        let key = provider == .openAICompatible ? apiKey : (configManager.readAPIKey() ?? "")
+
         Task {
             let result = await configManager.testAndApply(draftConfig: draft, draftAPIKey: key)
             await MainActor.run {
@@ -461,7 +574,7 @@ struct MacSettingsView: View {
                 switch result {
                 case .success(let info):
                     isError = false
-                    statusMessage = "\(info.detail) Service active."
+                    statusMessage = info.detail
                     onActiveConfigUpdated?()
                 case .failure(let error):
                     isError = true

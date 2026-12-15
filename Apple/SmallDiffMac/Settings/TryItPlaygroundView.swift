@@ -216,8 +216,9 @@ struct TryItPlaygroundView: View {
                 }
                 HStack {
                     Spacer()
-                    Button("Open Model Settings") {
-                        coordinator.selectedMainTab = .model
+                    Button("Open Refine Settings") {
+                        coordinator.isTryItPresented = false
+                        coordinator.selectedMainTab = .refine
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
