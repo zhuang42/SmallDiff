@@ -93,6 +93,8 @@ public enum AppleNaturalLanguageVocabulary {
                 .verb, .preposition, .conjunction, .particle, .pronoun,
                 .adverb, .determiner, .interjection, .classifier, .number
             ]
+            var tagged: [(NLTag, Range<String.Index>)] = []
+            var sawFineGrainedPOS = false
             posTagger.enumerateTags(
                 in: text.startIndex..<text.endIndex,
                 unit: .word,
@@ -100,13 +102,22 @@ public enum AppleNaturalLanguageVocabulary {
                 options: [.omitPunctuation, .omitWhitespace, .joinNames]
             ) { tag, range in
                 guard let tag else { return true }
-                if tag == .otherWord || nerTags.contains(tag) {
-                    oovSpans.append(range)
-                }
-                if !stopTags.contains(tag) {
-                    contentTokenSpans.append(range)
+                tagged.append((tag, range))
+                if tag != .otherWord && !nerTags.contains(tag) {
+                    sawFineGrainedPOS = true
                 }
                 return true
+            }
+            // Only expose POS spans when the language actually has a lexical POS model (not dummy `.otherWord` everywhere).
+            if sawFineGrainedPOS {
+                for (tag, range) in tagged {
+                    if tag == .otherWord || nerTags.contains(tag) {
+                        oovSpans.append(range)
+                    }
+                    if !stopTags.contains(tag) {
+                        contentTokenSpans.append(range)
+                    }
+                }
             }
         }
 
