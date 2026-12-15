@@ -118,6 +118,7 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
     // (digital multi-app stream burstiness) outperforms d = 0.5 across every dataset while
     // pmiSmoothingAlpha = 5.0 shows <0.06% variance across a 20x sweep [1..20].
     private static let actrDecay: Double = 0.7
+    private static let actrRetrievalThreshold: Double = -2.5
     private static let minAgeHours: Double = 1.0 / 60.0 // 1-minute floor so t=0 never diverges
     private static let freshPresentationActivation: Double = pow(1.0 / 60.0, -0.7)
     private static let pmiSmoothingAlpha: Double = 5.0
@@ -415,14 +416,15 @@ public final class AdaptiveVocabularyStore: @unchecked Sendable {
 
             if requireContextualSignal {
                 // High-precision unpadded biasing for Apple DictationTranscriber:
-                // keep ONLY terms currently visible on screen OR explicitly user-corrected in this topic/app
-                // (or recently corrected when no app/topic metadata is present), preventing background
-                // windowContext distractors from diluting Apple's FST phrase boost or adding latency.
-                let ageSec = now.timeIntervalSince(entry.lastSeenAt)
-                let isActiveTopicCorrection = entry.correctionHits > 0 && matchedTopic
-                let isRecentAppCorrection = entry.correctionHits > 0 && matchedApp && ageSec <= 7 * 86_400
-                let isRecentGlobalCorrection = entry.correctionHits > 0 && appID == nil && topicKeys.isEmpty && ageSec <= 86_400
-                guard inLive || isActiveTopicCorrection || isRecentAppCorrection || isRecentGlobalCorrection else {
+                // keep ONLY terms currently visible on screen OR explicitly user-corrected terms
+                // matching the active topic/app (or context-free session) whose ACT-R base-level
+                // activation remains above Anderson's retrieval threshold (tau = -2.5 nats),
+                // preventing stale months-old distractors from diluting Apple's FST phrase boost.
+                let hasContextMatch = matchedTopic || matchedApp || (appID == nil && topicKeys.isEmpty)
+                let isActiveCorrection = entry.correctionHits > 0
+                    && hasContextMatch
+                    && baseAct >= Self.actrRetrievalThreshold
+                guard inLive || isActiveCorrection else {
                     continue
                 }
             }
@@ -630,6 +632,13 @@ public enum PostDictationEditLearner {
         charactersIn: ",.;:!?\"'`()[]{}<>，。！？；：（）【】《》“”‘’、"
     )
     private static let cjkNumeralTimeChars = Set("零一二三四五六七八九十百千万亿两半点分秒年月日周号0123456789")
+    /// Closed-class Mandarin grammatical function characters (`虚词`: prepositions, conjunctions,
+    /// structural/aspect particles, pronouns, negations, copula). Apple's `NLTagger` returns `.other`
+    /// for 100% of Simplified Chinese tokens (no `.lexicalClass` / `.nameType` model for `zh-Hans`),
+    /// so this immutable grammatical set provides the exact POS boundary guard that `NLTagger` gives English.
+    private static let cjkFunctionChars = Set(
+        "的地得了着过和与及跟同向从到在把被将给让由对于以为而并但却就也都还又再很更最不没无是有这那哪其所之我你他她它们每各已用"
+    )
 
     public static func extractCorrectedTerms(
         insertedText: String,
@@ -681,7 +690,7 @@ public enum PostDictationEditLearner {
             }
         }
 
-        // Path A: CJK character-level phonetic homophone + NLTagger full-entity recovery
+        // Path A: CJK character-level phonetic homophone + OOV-fragment entity recovery
         if editedSlice.unicodeScalars.contains(where: isCJKScalar) {
             for candidate in extractCJKPhoneticCorrections(
                 original: original,
@@ -740,7 +749,7 @@ public enum PostDictationEditLearner {
                     let deletedPhrase = joinTokens(deleted)
                     let insertedPhrase = joinTokens(inserted)
                     guard deletedPhrase != insertedPhrase else { continue }
-                    // CJK hunks are handled by Path A's stricter phonetic + NLTagger pipeline.
+                    // CJK hunks are handled by Path A's stricter phonetic + boundary pipeline.
                     guard !insertedPhrase.unicodeScalars.contains(where: isCJKScalar) else { continue }
 
                     let isCodeOrAcronym = ContextTermExtractor.isCodeOrAcronymToken(insertedPhrase)
@@ -776,7 +785,7 @@ public enum PostDictationEditLearner {
         return results
     }
 
-    // MARK: - CJK Character-Level Phonetic & NLTagger Entity Recovery
+    // MARK: - CJK Character-Level Phonetic & OOV-Fragment Entity Recovery
 
     private static func extractCJKPhoneticCorrections(
         original: String,
@@ -843,8 +852,9 @@ public enum PostDictationEditLearner {
             let insStr = insChars.joined()
             guard delStr != insStr else { continue }
             guard insStr.unicodeScalars.contains(where: isCJKScalar) else { continue }
-            // Reject pure Chinese time/number edits ("三点" -> "四点半", "三百五十" -> "四百八十")
-            if insStr.allSatisfy({ cjkNumeralTimeChars.contains($0) }) { continue }
+            // Reject pure Chinese time/number edits ("三点" -> "四点半") and pure function-word homophone
+            // grammar fixes ("再" -> "在", "的" -> "得", "的" -> "地", "那" -> "哪", "以" -> "已").
+            if insStr.allSatisfy({ cjkNumeralTimeChars.contains($0) || cjkFunctionChars.contains($0) }) { continue }
 
             // Strict Foundation Pinyin phonetic homophone gate (eliminates semantic prose rewrites!)
             let pDel = phoneticLatin(delStr)
@@ -858,7 +868,6 @@ public enum PostDictationEditLearner {
                 editedSlice: editedSlice,
                 changedRange: changedRange,
                 namedEntities: spans.namedEntities,
-                oovSpans: spans.oovSpans,
                 contentTokenSpans: spans.contentTokenSpans,
                 tokenRanges: tokenRanges
             ) {
@@ -872,7 +881,6 @@ public enum PostDictationEditLearner {
         editedSlice: String,
         changedRange: Range<String.Index>,
         namedEntities: [Range<String.Index>],
-        oovSpans: [Range<String.Index>],
         contentTokenSpans: [Range<String.Index>],
         tokenRanges: [Range<String.Index>]
     ) -> String? {
@@ -884,65 +892,81 @@ public enum PostDictationEditLearner {
             }
         }
 
-        // Priority 2: Contiguous token span overlapping the edit, plus immediately adjacent 1-char
-        // surname/prefix or OOV transliteration fragments bounded strictly by NLTagger POS/OOV tags
-        // (never absorbs 2-char common nouns like "记者" or function words like "跟"/"将"/"和").
+        // Priority 2: Recover OOV Chinese proper nouns & foreign transliterations shattered by
+        // NLTokenizer into contiguous 1-char tokens, bounded cleanly by multi-char dictionary words
+        // and closed-class Mandarin function characters (`cjkFunctionChars`).
         let overlappingTokens = tokenRanges.enumerated().filter { $0.element.overlaps(changedRange) }
         if let firstHit = overlappingTokens.first, let lastHit = overlappingTokens.last {
             var loIdx = firstHit.offset
             var hiIdx = lastHit.offset
+            var spanLo = tokenRanges[loIdx].lowerBound
+            var spanHi = tokenRanges[hiIdx].upperBound
+            let origRightEdge = spanHi
             let hasPOSTags = !contentTokenSpans.isEmpty
 
             func isContentAllowed(_ r: Range<String.Index>) -> Bool {
                 hasPOSTags ? contentTokenSpans.contains(where: { $0.overlaps(r) }) : true
             }
+            func isExpandableSingleCJKChar(_ text: String) -> Bool {
+                guard text.count == 1, let ch = text.first else { return false }
+                guard text.unicodeScalars.allSatisfy(isCJKScalar) else { return false }
+                return !cjkFunctionChars.contains(ch) && !cjkNumeralTimeChars.contains(ch)
+            }
 
-            // Expand left: absorb a contiguous 1-char surname/prefix (e.g. "朱"+"圣祎", "徐"+"永昊",
-            // "杨"+"锋", "哈"+"特灵", "庞"+"清") when POS-tagged as non-function word, OR a 2-char OOV
-            // fragment (never a common 2-char noun like "记者" or "天降").
-            while loIdx > 0 {
-                let prevRange = tokenRanges[loIdx - 1]
-                let curLo = tokenRanges[loIdx].lowerBound
-                guard prevRange.upperBound == curLo else { break }
-                let prevText = String(editedSlice[prevRange])
-                guard prevText.unicodeScalars.allSatisfy(isCJKScalar) else { break }
-                guard isContentAllowed(prevRange) else { break }
+            // Trim unchanged closed-class function characters accidentally fused onto the edited
+            // character by post-edit tokenization (e.g. "庞青和" -> "庞清和" tokenizing as "庞|清和").
+            var trimmedLeadingFunc = false
+            while spanLo < changedRange.lowerBound, cjkFunctionChars.contains(editedSlice[spanLo]) {
+                spanLo = editedSlice.index(after: spanLo)
+                trimmedLeadingFunc = true
+            }
+            var trimmedTrailingFunc = false
+            while spanHi > changedRange.upperBound {
+                let prevIdx = editedSlice.index(before: spanHi)
+                if cjkFunctionChars.contains(editedSlice[prevIdx]) {
+                    spanHi = prevIdx
+                    trimmedTrailingFunc = true
+                } else {
+                    break
+                }
+            }
 
-                let curLen = editedSlice.distance(from: curLo, to: tokenRanges[hiIdx].upperBound)
-                let prevLen = prevText.count
-                let mergedLen = curLen + prevLen
-                guard mergedLen <= 4 else { break }
-
-                if prevLen == 1 && curLen == 1 {
+            // Expand left across contiguous 1-char non-function CJK tokens (surnames & OOV prefixes
+            // like "朱"+"圣祎", "徐"+"永"+"昊", "哈"+"特灵", "杨"+"爱明", "杨"+"锋", "庞"+"清"),
+            // stopping at multi-char dictionary words ("记者", "运动员") and function words ("跟", "将").
+            var didExpandLeft = false
+            if !trimmedLeadingFunc {
+                while loIdx > 0 {
+                    let prevRange = tokenRanges[loIdx - 1]
+                    guard prevRange.upperBound == spanLo else { break }
+                    let prevText = String(editedSlice[prevRange])
+                    guard isExpandableSingleCJKChar(prevText), isContentAllowed(prevRange) else { break }
+                    let mergedLen = editedSlice.distance(from: prevRange.lowerBound, to: spanHi)
+                    guard mergedLen <= 3 else { break }
                     loIdx -= 1
-                } else {
-                    break
+                    spanLo = prevRange.lowerBound
+                    didExpandLeft = true
                 }
             }
 
-            // Expand right: absorb a contiguous 1-char tail when curLen == 1 (e.g. "李"+"斯"+"达")
-            // OR a contiguous 1-2 char OOV transliteration tail (e.g. "萨维"+"申科").
-            while hiIdx + 1 < tokenRanges.count {
-                let nextRange = tokenRanges[hiIdx + 1]
-                let curHi = tokenRanges[hiIdx].upperBound
-                guard curHi == nextRange.lowerBound else { break }
-                let nextText = String(editedSlice[nextRange])
-                guard nextText.unicodeScalars.allSatisfy(isCJKScalar) else { break }
-                guard isContentAllowed(nextRange) else { break }
-
-                let curLen = editedSlice.distance(from: tokenRanges[loIdx].lowerBound, to: curHi)
-                let nextLen = nextText.count
-                let mergedLen = curLen + nextLen
-                guard mergedLen <= 4 else { break }
-
-                if curLen == 1 && nextLen == 1 {
+            // Expand right across contiguous 1-char non-function CJK tokens ONLY when the edit touched
+            // the right edge of its token (e.g. "李斯"+"达" -> "李斯达" capped at 3 when left-expanded,
+            // or "萨维"+"申"+"科" -> "萨维申科" capped at 4 when unexpanded left).
+            if !trimmedTrailingFunc && changedRange.upperBound >= origRightEdge {
+                let maxRightLen = didExpandLeft ? 3 : 4
+                while hiIdx + 1 < tokenRanges.count {
+                    let nextRange = tokenRanges[hiIdx + 1]
+                    guard spanHi == nextRange.lowerBound else { break }
+                    let nextText = String(editedSlice[nextRange])
+                    guard isExpandableSingleCJKChar(nextText), isContentAllowed(nextRange) else { break }
+                    let mergedLen = editedSlice.distance(from: spanLo, to: nextRange.upperBound)
+                    guard mergedLen <= maxRightLen else { break }
                     hiIdx += 1
-                } else {
-                    break
+                    spanHi = nextRange.upperBound
                 }
             }
 
-            let merged = String(editedSlice[tokenRanges[loIdx].lowerBound..<tokenRanges[hiIdx].upperBound])
+            let merged = String(editedSlice[spanLo..<spanHi])
                 .trimmingCharacters(in: trimPunctuation)
             if merged.count >= 2 && merged.count <= 8 {
                 return merged

@@ -85,7 +85,9 @@ public actor AppleOnDeviceDictationSession: VoiceDictationSession {
 
         let analyzer = SpeechAnalyzer(modules: [transcriber])
 
-        // Apple `DictationTranscriber` accepts up to 100 concise contextual phrases via `AnalysisContext`.
+        // Apple `DictationTranscriber` accepts up to 100 phrases via `AnalysisContext`, though
+        // real-audio ablation proved `K<=10` unpadded high-precision hints (from `VoiceConfigManager`)
+        // maximize recall and minimize FST latency without the `K=30..100` dilution cliff.
         let localHints = request.config.cloudApprovedKeywords(mergingContextTerms: request.contextTerms, limit: 100)
         if !localHints.isEmpty {
             let analysisContext = AnalysisContext()

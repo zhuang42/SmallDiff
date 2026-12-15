@@ -188,14 +188,14 @@ enum AppleASREndToEndEval {
         let zhPairs = limit.map { Array(zhAll.prefix($0)) } ?? zhAll
         let enPairs = limit.map { Array(enAll.prefix($0)) } ?? enAll
 
-        print("SmallDiff Native Swift FULL CLOSED-LOOP End-to-End Apple SpeechAnalyzer Eval (Iteration 2)")
-        print("Experiments : (1) PostDictationEditLearner v2 Recall + Anti-Pollution  (2) Apple FST Physics (K & Cross-Script)")
-        print("              (3) Full Closed-Loop Clip1->Edit->20k Store->2h Churn->Clip2 (C0 HighPrec vs @3/@5/@10/@30/@100 vs Oracle)")
+        print("SmallDiff Native Swift FULL CLOSED-LOOP End-to-End Apple SpeechAnalyzer Eval (Production v3)")
+        print("Experiments : (1) PostDictationEditLearner v3 Recall + Anti-Pollution  (2) Apple FST Physics (K & Cross-Script)")
+        print("              (3) Full Closed-Loop Clip1->Edit->20k Store->2h Churn->Clip2 (C0 Prod HighPrec@10 vs @3/@5/@10/@30/@100 vs Oracle)")
         print("Dataset dir : \(asrDatasetDir) (\(zhPairs.count) ZH pairs + \(enPairs.count) EN pairs = \((zhPairs.count + enPairs.count) * 2) real WAVs)")
         print("Distractors : \(distractors.count) EN terms + \(zhDistractors.count) real AISHELL-1 ZH terms")
 
         // Run Trial 3A: Adversarial Non-Entity Pollution Benchmark (always runs, fast & deterministic!)
-        runAdversarialEditPollutionBenchmark()
+        let (pollutionCount, pollutionTotal) = runAdversarialEditPollutionBenchmark()
 
         // Pre-flight Apple SpeechAnalyzer asset availability for BOTH DictationTranscriber and SpeechTranscriber
         let dictSupported = await DictationTranscriber.supportedLocales
@@ -260,8 +260,11 @@ enum AppleASREndToEndEval {
             exit(1)
         }
 
+        var zhSummary: TrackSummary?
+        var enSummary: TrackSummary?
+
         if dictLocales.contains("zh-CN"), !zhPairs.isEmpty {
-            try await evaluateClosedLoopTrack(
+            zhSummary = try await evaluateClosedLoopTrack(
                 label: "Track A (Chinese zh-CN): AISHELL-1 Paired Closed-Loop + Biasing Physics Sweep",
                 pairs: zhPairs,
                 dirURL: dirURL,
@@ -274,7 +277,7 @@ enum AppleASREndToEndEval {
         }
 
         if dictLocales.contains("en-US"), !enPairs.isEmpty {
-            try await evaluateClosedLoopTrack(
+            enSummary = try await evaluateClosedLoopTrack(
                 label: "Track B (English en-US): LibriSpeech test-other Paired Closed-Loop + Biasing Physics Sweep",
                 pairs: enPairs,
                 dirURL: dirURL,
@@ -288,15 +291,143 @@ enum AppleASREndToEndEval {
 
         let elapsed = Date().timeIntervalSince(totalStart)
         print("\nCompleted FULL CLOSED-LOOP Apple SpeechAnalyzer end-to-end eval in \(String(format: "%.2f", elapsed))s.")
+
+        // Enforce hard CI quality gates on the full 30-pair benchmark so regressions cannot merge silently.
+        if limit == nil {
+            verifyHardQualityGates(
+                pollutionCount: pollutionCount,
+                pollutionTotal: pollutionTotal,
+                zh: zhSummary,
+                en: enSummary
+            )
+        }
+    }
+
+    private struct TrackSummary {
+        let editLearnerAttempted: Int
+        let editLearnerExactTarget: Int
+        let clip1Cold: MetricsAcc
+        let clip1PostLearn: MetricsAcc
+        let allClip2: [Stage4Condition: MetricsAcc]
+        let missedClip2: [Stage4Condition: MetricsAcc]
+
+        var editLearnerExactRecall: Double {
+            editLearnerAttempted > 0 ? Double(editLearnerExactTarget) / Double(editLearnerAttempted) : 0
+        }
+    }
+
+    private static func verifyHardQualityGates(
+        pollutionCount: Int,
+        pollutionTotal: Int,
+        zh: TrackSummary?,
+        en: TrackSummary?
+    ) {
+        print("\n" + String(repeating: "=", count: 112))
+        print("HARD CI QUALITY GATES (Real-Audio Closed-Loop Apple SpeechAnalyzer Verification)")
+        print(String(repeating: "-", count: 112))
+        var failures: [String] = []
+
+        func check(_ name: String, _ passed: Bool, _ detail: String) {
+            print("  [\(passed ? "PASS" : "FAIL")] \(name): \(detail)")
+            if !passed { failures.append("\(name): \(detail)") }
+        }
+
+        check(
+            "Gate 1 — Edit-Learner Zero Pollution",
+            pollutionCount == 0,
+            "\(pollutionCount)/\(pollutionTotal) polluted (required 0/\(pollutionTotal))"
+        )
+
+        if let zh {
+            check(
+                "Gate 2A — ZH Edit-Learner Exact Recall",
+                zh.editLearnerExactRecall >= 0.80,
+                "\(zh.editLearnerExactTarget)/\(zh.editLearnerAttempted) (\(String(format: "%.1f%%", zh.editLearnerExactRecall * 100)), required >= 80.0%)"
+            )
+            if let coldM = zh.missedClip2[.coldNoLearn],
+               let prodM = zh.missedClip2[.learnedProdHighPrec],
+               let lruAll = zh.allClip2[.learnedLRU100],
+               let prodAll = zh.allClip2[.learnedProdHighPrec] {
+                let recGain = (prodM.entityRecall - coldM.entityRecall) * 100.0
+                let bCerDrop = (coldM.biasedErrorRate - prodM.biasedErrorRate) * 100.0
+                let uCerDelta = (prodM.unbiasedErrorRate - coldM.unbiasedErrorRate) * 100.0
+                let latencySaved = lruAll.meanLatencyMs - prodAll.meanLatencyMs
+                check(
+                    "Gate 3A — ZH Clip#2 Cold-Missed EntityRec Gain",
+                    recGain >= 30.0,
+                    String(format: "%.1f%% -> %.1f%% (%+.1f pts, required >= +30.0 pts)", coldM.entityRecall * 100, prodM.entityRecall * 100, recGain)
+                )
+                check(
+                    "Gate 3B — ZH Clip#2 Cold-Missed B-CER Reduction",
+                    bCerDrop >= 20.0,
+                    String(format: "%.2f%% -> %.2f%% (-%.2f pts, required >= 20.0 pts drop)", coldM.biasedErrorRate * 100, prodM.biasedErrorRate * 100, bCerDrop)
+                )
+                check(
+                    "Gate 3C — ZH Clip#2 Zero U-CER Regression",
+                    uCerDelta <= 1.0,
+                    String(format: "%.2f%% -> %.2f%% (%+.2f pts, required <= +1.0 pt)", coldM.unbiasedErrorRate * 100, prodM.unbiasedErrorRate * 100, uCerDelta)
+                )
+                check(
+                    "Gate 3D — ZH Unpadded Latency Savings vs LRU@100",
+                    latencySaved >= 150.0,
+                    String(format: "%.0fms vs %.0fms (-%.0fms, required >= 150ms faster)", prodAll.meanLatencyMs, lruAll.meanLatencyMs, latencySaved)
+                )
+            }
+        }
+
+        if let en {
+            check(
+                "Gate 2B — EN Edit-Learner Exact Recall",
+                en.editLearnerExactRecall >= 0.90,
+                "\(en.editLearnerExactTarget)/\(en.editLearnerAttempted) (\(String(format: "%.1f%%", en.editLearnerExactRecall * 100)), required >= 90.0%)"
+            )
+            let clip1Gain = (en.clip1PostLearn.entityRecall - en.clip1Cold.entityRecall) * 100.0
+            check(
+                "Gate 4A — EN Clip#1 Post-Learn EntityRec Gain",
+                clip1Gain >= 20.0,
+                String(format: "%.1f%% -> %.1f%% (%+.1f pts, required >= +20.0 pts)", en.clip1Cold.entityRecall * 100, en.clip1PostLearn.entityRecall * 100, clip1Gain)
+            )
+            if let coldM = en.missedClip2[.coldNoLearn],
+               let prodM = en.missedClip2[.learnedProdHighPrec],
+               let coldAll = en.allClip2[.coldNoLearn],
+               let lruAll = en.allClip2[.learnedLRU100],
+               let prodAll = en.allClip2[.learnedProdHighPrec] {
+                let uWerDelta = (prodAll.unbiasedErrorRate - coldAll.unbiasedErrorRate) * 100.0
+                let latencySaved = lruAll.meanLatencyMs - prodAll.meanLatencyMs
+                check(
+                    "Gate 4B — EN Clip#2 Cold-Missed Beats Cold Baseline",
+                    prodM.entityRecall > coldM.entityRecall && prodM.biasedErrorRate < coldM.biasedErrorRate,
+                    String(format: "EntityRec %.1f%% -> %.1f%%, B-WER %.2f%% -> %.2f%%", coldM.entityRecall * 100, prodM.entityRecall * 100, coldM.biasedErrorRate * 100, prodM.biasedErrorRate * 100)
+                )
+                check(
+                    "Gate 4C — EN Clip#2 Zero U-WER Regression",
+                    uWerDelta <= 0.5,
+                    String(format: "%.2f%% -> %.2f%% (%+.2f pts, required <= +0.5 pt)", coldAll.unbiasedErrorRate * 100, prodAll.unbiasedErrorRate * 100, uWerDelta)
+                )
+                check(
+                    "Gate 4D — EN Unpadded Latency Savings vs LRU@100",
+                    latencySaved >= 150.0,
+                    String(format: "%.0fms vs %.0fms (-%.0fms, required >= 150ms faster)", prodAll.meanLatencyMs, lruAll.meanLatencyMs, latencySaved)
+                )
+            }
+        }
+
+        if !failures.isEmpty {
+            fputs("\nERROR: \(failures.count) Apple SpeechAnalyzer closed-loop quality gate(s) FAILED:\n", stderr)
+            for f in failures { fputs("  - \(f)\n", stderr) }
+            exit(1)
+        }
+        print("All Apple SpeechAnalyzer closed-loop real-audio quality gates PASSED.")
     }
 
     // MARK: - Trial 3A: Adversarial Anti-Pollution Benchmark for PostDictationEditLearner
 
     @available(macOS 26.0, *)
-    private static func runAdversarialEditPollutionBenchmark() {
-        // 20 realistic NON-entity user edits that MUST NOT pollute the personal vocabulary!
+    private static func runAdversarialEditPollutionBenchmark() -> (polluted: Int, total: Int) {
+        // 25 realistic NON-entity user edits (including Chinese homophone function-word fixes)
+        // that MUST NOT pollute the personal vocabulary!
         let negativeCases: [(label: String, inserted: String, edited: String)] = [
-            // Chinese everyday prose rewrites, synonym changes, grammar tweaks, punctuation, numbers
+            // Chinese everyday prose rewrites, synonym changes, grammar tweaks, punctuation, numbers, homophone function words
             ("ZH synonym rewrite", "我觉得这个方案挺好的", "我觉得这个方案非常不错"),
             ("ZH verb change", "明天我们一起讨论一下", "明天我们一起确认一下"),
             ("ZH time edit", "大概下午三点左右发给你", "大概下午四点半左右发给你"),
@@ -307,6 +438,11 @@ enum AppleASREndToEndEval {
             ("ZH number edit", "一共花了三百五十块钱", "一共花了四百八十块钱"),
             ("ZH clipboard paste", "明天开会记得带电脑", "这是一段从浏览器直接粘贴过来的完全不相关的新段落内容"),
             ("ZH secret paste", "请用测试密钥登录", "请用AIzaSyFakeSecretKey987654321登录"),
+            ("ZH homophone 在/再", "你再哪里等我", "你在哪里等我"),
+            ("ZH homophone 的/得", "他做的很好看", "他做得很好看"),
+            ("ZH homophone 的/地", "小狗快乐的跑过去", "小狗快乐地跑过去"),
+            ("ZH homophone 那/哪", "那件衣服更好看", "哪件衣服更好看"),
+            ("ZH homophone 以/已", "他以经到了公司", "他已经到了公司"),
             // English everyday prose rewrites, grammar fixes, synonyms, numbers, secrets
             ("EN synonym rewrite", "I think this design is really good", "I think this design is super clean"),
             ("EN verb tweak", "We should send the email tomorrow", "We should ship the update tomorrow"),
@@ -321,7 +457,7 @@ enum AppleASREndToEndEval {
         ]
 
         print("\n" + String(repeating: "=", count: 112))
-        print("TRIAL 3A: PostDictationEditLearner v2 Adversarial Anti-Pollution Test (20 Non-Entity User Edits, REAL NLTokenizer + NLTagger)")
+        print("TRIAL 3A: PostDictationEditLearner v3 Adversarial Anti-Pollution Test (\(negativeCases.count) Non-Entity User Edits, REAL NLTokenizer)")
         print(String(repeating: "-", count: 112))
 
         var pollutedCases = 0
@@ -342,7 +478,8 @@ enum AppleASREndToEndEval {
             }
         }
         let fpRate = Double(pollutedCases) / Double(negativeCases.count) * 100.0
-        print("Result: False-Positive Pollution = \(pollutedCases)/\(negativeCases.count) (\(String(format: "%.1f%%", fpRate))) | ZH=\(zhPolluted)/10, EN=\(enPolluted)/10 | Total junk terms leaked=\(totalPollutedTerms)")
+        print("Result: False-Positive Pollution = \(pollutedCases)/\(negativeCases.count) (\(String(format: "%.1f%%", fpRate))) | ZH=\(zhPolluted)/15, EN=\(enPolluted)/10 | Total junk terms leaked=\(totalPollutedTerms)")
+        return (pollutedCases, negativeCases.count)
     }
 
     // MARK: - Closed-Loop Track (Trials 1, 2, 3B, 4)
@@ -357,7 +494,7 @@ enum AppleASREndToEndEval {
         isChinese: Bool,
         speechTranscriberReady: Bool,
         seed: UInt64
-    ) async throws {
+    ) async throws -> TrackSummary {
         let baseTime = Date(timeIntervalSince1970: 1_760_000_000)
         let apps = Array(Set(pairs.map(\.appBundleID))).sorted() + ["com.google.Chrome", "com.apple.Safari"]
         let topics = Array(Set(pairs.flatMap(\.topicKeys))).sorted() + (0..<40).map { "old_topic_\($0)" }
@@ -408,7 +545,7 @@ enum AppleASREndToEndEval {
 
             // STAGE 1: COLD START on Real Audio Clip #1 (entity NOT in 20k store)
             now = now.addingTimeInterval(3_600)
-            let coldVocabHighPrec = store.rankTerms(for: coldContext, limit: 30, requireContextualSignal: true, now: now)
+            let coldVocabHighPrec = store.rankTerms(for: coldContext, limit: 10, requireContextualSignal: true, now: now)
             let pcm1 = try loadPCM16FromWAV(url: dirURL.appendingPathComponent(pair.coldClip.audioFile))
             let (coldHyp1, coldMs1, coldEmpty1) = try await runDictationTranscriber(
                 pcmData: pcm1,
@@ -437,7 +574,7 @@ enum AppleASREndToEndEval {
             let coldMissed = !coldScore1.recognizedTarget
             if coldMissed { coldClip1Missed += 1 } else { coldClip1Recognized += 1 }
 
-            // STAGE 2: USER CORRECTION -> PRODUCTION PostDictationEditLearner v2 (REAL NLTokenizer + NLTagger) -> AdaptiveVocabularyStore
+            // STAGE 2: USER CORRECTION -> PRODUCTION PostDictationEditLearner v3 (REAL NLTokenizer) -> AdaptiveVocabularyStore
             var correctedText1 = coldHyp1
             var learnedTerms: [String] = []
             if coldMissed {
@@ -483,7 +620,9 @@ enum AppleASREndToEndEval {
                 liveTerms: []
             )
             let lruTop100 = rankLiveLRU(store: store, context: reverifyCtx, limit: 100, now: now)
-            let prodHighPrec = store.rankTerms(for: reverifyCtx, limit: 30, requireContextualSignal: true, now: now)
+            // Production Apple On-Device policy (identical to VoiceConfigManager.resolvedVocabulary):
+            // unpadded high-precision gating with ACT-R retrieval threshold tau = -2.5, cap = 10.
+            let prodHighPrec = store.rankTerms(for: reverifyCtx, limit: 10, requireContextualSignal: true, now: now)
             let prodTop100 = store.rankTerms(for: reverifyCtx, limit: 100, now: now)
             let prodTop30 = Array(prodTop100.prefix(30))
             let prodTop10 = Array(prodTop100.prefix(10))
@@ -556,7 +695,7 @@ enum AppleASREndToEndEval {
                 oracleBiasableClips.append((pair, pcm2))
             }
 
-            // Same-utterance re-verification on Clip #1 post-learning (using HighPrec gated list)
+            // Same-utterance re-verification on Clip #1 post-learning (using production Apple HighPrec policy)
             let (postHyp1, postMs1, postEmpty1) = try await runDictationTranscriber(
                 pcmData: pcm1,
                 durationSeconds: pair.coldClip.durationSeconds,
@@ -577,26 +716,21 @@ enum AppleASREndToEndEval {
 
             let prodHasTarget = prodHighPrec.contains(where: { $0.caseInsensitiveCompare(target) == .orderedSame })
             let lruHasTarget = lruTop100.contains(where: { $0.caseInsensitiveCompare(target) == .orderedSame })
-            let nlDebugLine = (isChinese && coldMissed)
-                ? "    NLTagger    : \(AppleNaturalLanguageVocabulary.debugTagSummary(in: correctedText1))\n"
-                : ""
             journeyLogs.append(
                 "  [\(pair.pairID)] target='\(target)' (\(coldMissed ? "COLD-MISS" : "COLD-HIT ")) | EditLearner=\(learnedTerms) | InC0:\(prodHasTarget ? "Y" : "N")(\(prodHighPrec.count)) LRU:\(lruHasTarget ? "Y" : "N") | Clip1Post:\(postScore1.recognizedTarget ? "HIT" : "MISS") | Clip2(A:\(hit2ByCond[.coldNoLearn] == true ? "HIT" : "MISS"), B:\(hit2ByCond[.learnedLRU100] == true ? "HIT" : "MISS"), C0:\(hit2ByCond[.learnedProdHighPrec] == true ? "HIT" : "MISS"), C@3:\(hit2ByCond[.learnedProd3] == true ? "HIT" : "MISS"), C@5:\(hit2ByCond[.learnedProd5] == true ? "HIT" : "MISS"), C@10:\(hit2ByCond[.learnedProd10] == true ? "HIT" : "MISS"), C@30:\(hit2ByCond[.learnedProd30] == true ? "HIT" : "MISS"), C@100:\(hit2ByCond[.learnedProd100] == true ? "HIT" : "MISS"), D:\(hit2ByCond[.oracleOnly] == true ? "HIT" : "MISS"))\n" +
                 "    C0 terms(\(prodHighPrec.count)): \(prodHighPrec)\n" +
-                "    C@3 terms   : \(prodTop3)\n" +
                 "    Clip1 REF   : \(pair.coldClip.referenceText)\n" +
                 "    Clip1 COLD  : \(coldHyp1)\n" +
-                (coldMissed ? "    Clip1 EDIT  : \(correctedText1)\n\(nlDebugLine)    Clip1 POST  : \(postHyp1)\n" : "") +
+                (coldMissed ? "    Clip1 EDIT  : \(correctedText1)\n    Clip1 POST  : \(postHyp1)\n" : "") +
                 "    Clip2 REF   : \(pair.reverifyClip.referenceText)\n" +
                 "    Clip2 A(0)  : \(hyp2ByCond[.coldNoLearn] ?? "")\n" +
                 "    Clip2 C0    : \(hyp2ByCond[.learnedProdHighPrec] ?? "")\n" +
-                "    Clip2 C@10  : \(hyp2ByCond[.learnedProd10] ?? "")\n" +
                 "    Clip2 D(O)  : \(hyp2ByCond[.oracleOnly] ?? "")"
             )
         }
 
         print("[Stage 1 — Cold Start Clip #1]  Recognized=\(coldClip1Recognized)/\(coldClip1Total) (\(String(format: "%.1f%%", Double(coldClip1Recognized) / Double(max(1, coldClip1Total)) * 100))) | Missed=\(coldClip1Missed)/\(coldClip1Total)")
-        print("[Stage 2 — Production PostDictationEditLearner v2]  Attempted=\(editLearnerAttempted) | AnyTerm=\(editLearnerAnyTermExtracted)/\(editLearnerAttempted) | ExactTarget=\(editLearnerExactTargetExtracted)/\(editLearnerAttempted) (\(String(format: "%.1f%%", Double(editLearnerExactTargetExtracted) / Double(max(1, editLearnerAttempted)) * 100)))")
+        print("[Stage 2 — Production PostDictationEditLearner v3]  Attempted=\(editLearnerAttempted) | AnyTerm=\(editLearnerAnyTermExtracted)/\(editLearnerAttempted) | ExactTarget=\(editLearnerExactTargetExtracted)/\(editLearnerAttempted) (\(String(format: "%.1f%%", Double(editLearnerExactTargetExtracted) / Double(max(1, editLearnerAttempted)) * 100)))")
 
         let errUnit = isChinese ? "CER" : "WER"
 
@@ -623,7 +757,7 @@ enum AppleASREndToEndEval {
             }
         }
 
-        // TRIAL 2: Controlled Apple DictationTranscriber Biasing Physics Sweep (Count Dilution, Position, Cross-Script!)
+        // TRIAL 2: Controlled Apple DictationTranscriber Biasing Physics Telemetry (K=1 vs K=10 vs K=100 + Cross-Script)
         if !oracleBiasableClips.isEmpty {
             try await runBiasingPhysicsSweep(
                 clips: oracleBiasableClips,
@@ -639,6 +773,15 @@ enum AppleASREndToEndEval {
         for log in journeyLogs {
             print(log)
         }
+
+        return TrackSummary(
+            editLearnerAttempted: editLearnerAttempted,
+            editLearnerExactTarget: editLearnerExactTargetExtracted,
+            clip1Cold: clip1ColdAcc,
+            clip1PostLearn: clip1PostLearnAcc,
+            allClip2: allClip2Metrics,
+            missedClip2: missedOnlyClip2Metrics
+        )
     }
 
     @available(macOS 26.0, *)
@@ -652,19 +795,14 @@ enum AppleASREndToEndEval {
     ) async throws {
         var regimes: [(name: String, makeList: (String) -> [String])] = [
             ("P1. K=1  [target]", { t in [t] }),
-            ("P2. K=3  (+2 same)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(2)) }),
-            ("P3. K=5  (+4 same)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(4)) }),
-            ("P4. K=10 (+9 same, @0)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(9)) }),
-            ("P5. K=10 (+9 same, @last)", { t in Array(sameScriptDistractors.filter { $0 != t }.prefix(9)) + [t] }),
-            ("P6. K=30 (+29 same)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(29)) }),
-            ("P7. K=100 (+99 same)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(99)) }),
+            ("P2. K=10 (+9 same)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(9)) }),
+            ("P3. K=100 (+99 same)", { t in [t] + Array(sameScriptDistractors.filter { $0 != t }.prefix(99)) }),
         ]
         if isChinese {
-            regimes.append(("X1. K=10 (+9 EN cross)", { t in [t] + Array(crossScriptDistractors.prefix(9)) }))
-            regimes.append(("X2. K=100 (+99 EN cross)", { t in [t] + Array(crossScriptDistractors.prefix(99)) }))
+            regimes.append(("X1. K=100 (+99 EN cross)", { t in [t] + Array(crossScriptDistractors.prefix(99)) }))
         }
 
-        print("\n[Trial 2 — Controlled Apple DictationTranscriber Biasing Physics Sweep (N=\(clips.count) Oracle-Biasable Clips)]")
+        print("\n[Trial 2 — Controlled Apple DictationTranscriber Biasing Physics Telemetry (N=\(clips.count) Oracle-Biasable Clips)]")
         printMetricsHeader(errUnit: errUnit)
         for regime in regimes {
             var acc = MetricsAcc()

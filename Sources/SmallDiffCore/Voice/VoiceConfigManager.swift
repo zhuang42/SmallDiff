@@ -206,18 +206,28 @@ public final class VoiceConfigManager: @unchecked Sendable {
     }
 
     /// Resolves the final ranked vocabulary list tailored to the current conversation context
-    /// and engine budget (`1_000` for Google Gemini Live 1, `100` for Apple Speech).
+    /// and engine physics (empirically validated via native Swift real-audio evals):
+    /// - Google Gemini Live 1: `limit: 1_000`, full ACT-R + PMI ranking (`R@1000 = 75.29%`).
+    /// - Apple On-Device (`SpeechAnalyzer` `DictationTranscriber`): `limit: 10`, unpadded
+    ///   `requireContextualSignal: true` (real-audio dilution sweep proved `K=30..100` loses
+    ///   `-25 pts` entity recall and adds `+250–400 ms` FST latency vs `K<=10`).
     public func resolvedVocabulary(
         for context: VocabularyContext = VocabularyContext(),
         limit: Int? = nil,
         now: Date = Date()
     ) -> [String] {
         let config = activeConfig
-        let effectiveLimit = limit ?? (config.engine.isGoogleGemini ? 1_000 : 100)
+        let isAppleOnDevice = !config.engine.isGoogleGemini
+        let effectiveLimit = limit ?? (isAppleOnDevice ? 10 : 1_000)
         guard effectiveLimit > 0 else { return [] }
 
         guard config.adaptiveVocabularyEnabled else { return [] }
-        return adaptiveVocabulary.rankTerms(for: context, limit: effectiveLimit, now: now)
+        return adaptiveVocabulary.rankTerms(
+            for: context,
+            limit: effectiveLimit,
+            requireContextualSignal: isAppleOnDevice,
+            now: now
+        )
     }
 
     public func setAdaptiveVocabularyEnabled(_ enabled: Bool) {

@@ -568,11 +568,18 @@ final class RegressionInvariantTests: XCTestCase {
         let vscodeIdx = wechatAppleTop100.firstIndex(of: "DictationTranscriber") ?? Int.max
         XCTAssertLessThan(wechatIdx, vscodeIdx, "INV-17: App/topic affinity must prioritize WeChat terms over IDE terms when dictating in WeChat")
 
-        // 6. VoiceConfigManager resolves exact per-engine limits (1,000 for Gemini, 100 for Apple) and respects toggle.
+        // 6. VoiceConfigManager resolves exact per-engine strategy (1,000 for Gemini; unpadded <=10 high-precision
+        //    for Apple On-Device DictationTranscriber to prevent FST dilution) and respects toggle.
         let manager = VoiceConfigManager(storage: storage, secretStore: InMemorySecretStore(), defaultConfig: .macOSDefault)
         XCTAssertEqual(manager.resolvedVocabulary(for: vscodeContext, now: now).count, 1_000)
         try manager.save(config: VoiceServicePreset.appleOnDeviceOffline.config(preserving: .macOSDefault))
-        XCTAssertEqual(manager.resolvedVocabulary(for: vscodeContext, now: now).count, 100)
+        let resolvedApple = manager.resolvedVocabulary(for: vscodeContext, now: now)
+        XCTAssertLessThanOrEqual(resolvedApple.count, 10)
+        XCTAssertEqual(
+            Set(resolvedApple),
+            Set(["DictationTranscriber", "SmallDiffCore", "AnalysisContext"]),
+            "INV-17: Apple On-Device must send ONLY unpadded high-precision active terms (no Safari noise padding)"
+        )
         manager.setAdaptiveVocabularyEnabled(false)
         XCTAssertTrue(manager.resolvedVocabulary(for: vscodeContext, now: now).isEmpty)
 
@@ -637,42 +644,24 @@ final class RegressionInvariantTests: XCTestCase {
             "INV-17 PMI: App-specific rare term ('徐汇园区', 4 hits) must outrank ubiquitous cross-app noise ('GenericDashboard', 16 hits)"
         )
 
-        // 9. PostDictationEditLearner v2 anti-pollution + phonetic entity recovery + high-precision contextual gating.
-        XCTAssertTrue(
-            PostDictationEditLearner.extractCorrectedTerms(
-                insertedText: "我觉得这个方案挺好的",
-                updatedFieldText: "我觉得这个方案非常不错"
-            ).isEmpty,
-            "INV-17: Everyday Chinese synonym rewrites must not pollute vocabulary"
-        )
-        XCTAssertTrue(
-            PostDictationEditLearner.extractCorrectedTerms(
-                insertedText: "大概下午三点左右发给你",
-                updatedFieldText: "大概下午四点半左右发给你"
-            ).isEmpty,
-            "INV-17: Chinese time edits must not pollute vocabulary"
-        )
-        XCTAssertTrue(
-            PostDictationEditLearner.extractCorrectedTerms(
-                insertedText: "请帮我看一下这个文档",
-                updatedFieldText: "麻烦帮我核对一下这份文档"
-            ).isEmpty,
-            "INV-17: Chinese prose rewrites must not pollute vocabulary"
-        )
-        XCTAssertTrue(
-            PostDictationEditLearner.extractCorrectedTerms(
-                insertedText: "sounds great thanks for checking",
-                updatedFieldText: "Sounds great, thanks for checking!"
-            ).isEmpty,
-            "INV-17: Sentence-initial ordinary capitalization must not pollute vocabulary"
-        )
-        XCTAssertTrue(
-            PostDictationEditLearner.extractCorrectedTerms(
-                insertedText: "I have finish the report already",
-                updatedFieldText: "I have finished the report already"
-            ).isEmpty,
-            "INV-17: Simple English inflections must not pollute vocabulary"
-        )
+        // 9. PostDictationEditLearner v3 anti-pollution (including Chinese homophone function words)
+        //    + full CJK proper-noun / transliteration recovery + ACT-R retrieval threshold gating.
+        let nonEntityEdits: [(String, String)] = [
+            ("我觉得这个方案挺好的", "我觉得这个方案非常不错"),
+            ("大概下午三点左右发给你", "大概下午四点半左右发给你"),
+            ("请帮我看一下这个文档", "麻烦帮我核对一下这份文档"),
+            ("你再哪里等我", "你在哪里等我"),
+            ("他做的很好看", "他做得很好看"),
+            ("sounds great thanks for checking", "Sounds great, thanks for checking!"),
+            ("I have finish the report already", "I have finished the report already"),
+        ]
+        for (orig, edited) in nonEntityEdits {
+            XCTAssertTrue(
+                PostDictationEditLearner.extractCorrectedTerms(insertedText: orig, updatedFieldText: edited).isEmpty,
+                "INV-17: Non-entity edit '\(orig)' -> '\(edited)' must not pollute vocabulary"
+            )
+        }
+
         XCTAssertEqual(
             PostDictationEditLearner.extractCorrectedTerms(
                 insertedText: "This process is based on the salt of the lytes in ether",
@@ -682,20 +671,29 @@ final class RegressionInvariantTests: XCTestCase {
             "INV-17: Rare English phonetic domain fixes must be learned"
         )
         #if canImport(NaturalLanguage)
-        let zhPersonFix = PostDictationEditLearner.extractCorrectedTerms(
-            insertedText: "徐永浩以雷霆万钧之事缔造了一场震撼的秒杀之作",
-            updatedFieldText: "徐永昊以雷霆万钧之事缔造了一场震撼的秒杀之作"
-        )
-        XCTAssertTrue(
-            zhPersonFix.contains("徐永昊") || zhPersonFix.contains("永昊"),
-            "INV-17: Chinese homophone fix must extract corrected name span, got \(zhPersonFix)"
-        )
+        let zhFullEntityCases: [(String, String, String)] = [
+            ("徐永浩以雷霆万钧之事缔造了一场震撼的秒杀之作", "徐永昊以雷霆万钧之事缔造了一场震撼的秒杀之作", "徐永昊"),
+            ("李思达表示自己跟周云路并没有深仇大恨", "李斯达表示自己跟周云路并没有深仇大恨", "李斯达"),
+            ("萨威申科宣布会再坚持一个冬奥会周期", "萨维申科宣布会再坚持一个冬奥会周期", "萨维申科"),
+            ("哈特林今年保寿十字韧带伤势困扰", "哈特灵今年保寿十字韧带伤势困扰", "哈特灵"),
+            ("著名双人滑运动员庞青和董建虽未正式宣布退役", "著名双人滑运动员庞清和董建虽未正式宣布退役", "庞清"),
+            ("杨爱民被兴安警方刑事拘留", "杨爱明被兴安警方刑事拘留", "杨爱明"),
+            ("朱胜伟报王思聪女友被速法官送达起诉书欲诉", "朱圣祎报王思聪女友被速法官送达起诉书欲诉", "朱圣祎"),
+        ]
+        for (cold, edited, expected) in zhFullEntityCases {
+            XCTAssertEqual(
+                PostDictationEditLearner.extractCorrectedTerms(insertedText: cold, updatedFieldText: edited),
+                [expected],
+                "INV-17: Chinese homophone fix must recover exact full entity '\(expected)'"
+            )
+        }
         #endif
 
-        // High-precision contextual gating must return ONLY live + topic/app user corrections, never padding with Safari noise.
+        // High-precision contextual gating with ACT-R retrieval threshold (tau = -2.5):
+        // returns ONLY active live + recent/recurring topic/app corrections, pruning months-old one-off noise.
         let gatedVSCode = store.rankTerms(
             for: vscodeContext,
-            limit: 30,
+            limit: 10,
             requireContextualSignal: true,
             now: now
         )
