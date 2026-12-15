@@ -60,7 +60,7 @@ struct SmallDiffMainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 540, height: 490)
+        .frame(width: 540, height: 468)
         .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $coordinator.isTryItPresented) {
             VStack(spacing: 0) {
@@ -245,13 +245,24 @@ struct SmallDiffMainView: View {
         )
     }
 
+    private var voiceTriggerHint: String {
+        switch coordinator.activeVoiceConfig.triggerMode {
+        case .holdRightOption:
+            return "Hold to speak, release to insert"
+        case .holdFn:
+            return "Hold Fn to speak, release to insert"
+        case .toggleShortcutOnly:
+            return "Press to start and stop dictation"
+        }
+    }
+
     private var shortcutsCard: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("Voice Dictation")
                         .font(.subheadline.weight(.medium))
-                    Text(coordinator.activeVoiceConfig.triggerMode.shortDescription)
+                    Text(voiceTriggerHint)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

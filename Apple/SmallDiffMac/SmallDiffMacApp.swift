@@ -328,7 +328,7 @@ final class SmallDiffMacCoordinator {
 
         let rootView = SmallDiffMainView(coordinator: self)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 490),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 468),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

@@ -307,6 +307,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         // 13–16. Control Center Window (General Ready + Proactive ON, Permission Needed, Try It Sheet, Refine Settings)
         let coordinator = SmallDiffMacCoordinator()
         defer { coordinator.shutdown() }
+        coordinator.shutdown()
 
         coordinator.trustStatus = .trusted
         coordinator.isEnabled = true
@@ -314,7 +315,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         coordinator.selectedMainTab = .general
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 540, height: 490),
+            size: CGSize(width: 540, height: 468),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "13_mac_control_center_status_dark.png"
@@ -325,7 +326,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         coordinator.selectedMainTab = .general
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 540, height: 490),
+            size: CGSize(width: 540, height: 468),
             appearanceName: .aqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "14_mac_control_center_permission_light.png"
@@ -353,10 +354,11 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
             fileName: "15_mac_workbench_native_dark.png"
         )
 
+        coordinator.trustStatus = .trusted
         coordinator.selectedMainTab = .refine
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 540, height: 490),
+            size: CGSize(width: 540, height: 468),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "16_mac_model_settings_dark.png"
@@ -446,7 +448,7 @@ final class SmallDiffMacSnapshotTests: XCTestCase {
         coordinator.selectedMainTab = .voice
         _ = try renderMacSnapshot(
             SmallDiffMainView(coordinator: coordinator),
-            size: CGSize(width: 540, height: 490),
+            size: CGSize(width: 540, height: 468),
             appearanceName: .darkAqua,
             canvasBackground: .windowBackgroundColor,
             fileName: "21_mac_control_center_voice_dark.png"
