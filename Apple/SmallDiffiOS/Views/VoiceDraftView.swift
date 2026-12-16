@@ -122,7 +122,7 @@ struct VoiceDraftView: View {
                 }
                 Button("Switch to Apple On-Device") {
                     recorder.dismissCloudConsent()
-                    let offline = VoiceServicePreset.appleOnDeviceOffline.config(preserving: activeConfig)
+                    let offline = VoiceEngineKind.appleOnDevice.defaultConfig(preserving: activeConfig)
                     try? voiceConfigManager.save(config: offline)
                     activeConfig = offline
                     recorder.start(onDeviceLocale: onDeviceLocale)

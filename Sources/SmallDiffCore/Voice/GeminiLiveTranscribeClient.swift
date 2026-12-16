@@ -121,7 +121,7 @@ public actor GeminiLiveTranscribeSession {
         ]
 
         // Omit `languageCodes` to enable automatic 88-language intra-sentence ZH+EN code-switching.
-        let customVocab = config.cloudApprovedKeywords(mergingContextTerms: contextTerms, limit: 1_000)
+        let customVocab = VoiceServiceConfig.sanitizedVocabularyHints(contextTerms, limit: 1_000)
         if !customVocab.isEmpty {
             transcription["customVocabulary"] = customVocab
         }

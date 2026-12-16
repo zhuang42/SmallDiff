@@ -504,7 +504,6 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         var cancelCount = 0
 
         let manager = GlobalHotkeyManager(
-            voiceTriggerMode: .holdRightOption,
             armDelaySeconds: 0.03,
             minimumActiveSeconds: 0.04,
             onTrigger: {},

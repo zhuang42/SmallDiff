@@ -22,7 +22,7 @@ final class KeyboardViewController: UIInputViewController {
             storage: storage,
             secretStore: secrets,
             defaultConfig: .iOSDefault,
-            client: CloudVoiceClient()
+            connectionTester: GeminiVoiceConnectionTester()
         )
         let proxyAdapter = LiveUITextDocumentProxyAdapter { [unowned self] in
             self.textDocumentProxy

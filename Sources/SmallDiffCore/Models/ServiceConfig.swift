@@ -115,25 +115,6 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         self.proactiveEnabled = proactiveEnabled
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case provider
-        case baseURLString
-        case modelName
-        case timeoutSeconds
-        case defaultStyle
-        case proactiveEnabled
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.provider = try container.decode(ProviderKind.self, forKey: .provider)
-        self.baseURLString = try container.decode(String.self, forKey: .baseURLString)
-        self.modelName = try container.decode(String.self, forKey: .modelName)
-        self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 15
-        self.defaultStyle = try container.decodeIfPresent(RefineStyle.self, forKey: .defaultStyle) ?? .minimal
-        self.proactiveEnabled = try container.decodeIfPresent(Bool.self, forKey: .proactiveEnabled) ?? false
-    }
-
     /// Proactive background analysis is strictly restricted to on-device / loopback endpoints
     /// so user typing is never silently streamed to remote cloud services.
     public var supportsOnDeviceProactive: Bool {

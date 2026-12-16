@@ -1242,7 +1242,7 @@ final class FloatingPanelController {
 
     private func showOrUpdateVoiceHUD(state: MacVoiceHUDState) {
         let cfg = voiceConfigManager?.activeConfig ?? .macOSDefault
-        let holdKeyLabel = voiceTriggeredByHold ? VoiceTriggerMode.holdRightOption.shortKeyLabel : nil
+        let holdKeyLabel = voiceTriggeredByHold ? "Right ⌥" : nil
         let rootView = VoiceHUDView(
             state: state,
             engineBadge: cfg.engine.shortBadge,

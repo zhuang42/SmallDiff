@@ -1,12 +1,12 @@
 import Foundation
 
-/// Persists SayKey cloud/on-device voice configuration, personal lexicon, Keychain voice API key,
+/// Persists SayKey voice configuration, Keychain voice API key, Adaptive Vocabulary,
 /// and per-origin external audio upload consent across app + keyboard extension via shared App Group storage.
 public final class VoiceConfigManager: @unchecked Sendable {
     private let storage: ConfigStorage
     private let secretStore: SecretStore
     private let defaultConfig: VoiceServiceConfig
-    private let client: VoiceTranscriptionClient
+    private let connectionTester: any VoiceConnectionTester
     private let lock = NSLock()
     public let adaptiveVocabulary: AdaptiveVocabularyStore
 
@@ -18,12 +18,12 @@ public final class VoiceConfigManager: @unchecked Sendable {
         storage: ConfigStorage,
         secretStore: SecretStore,
         defaultConfig: VoiceServiceConfig = .iOSDefault,
-        client: VoiceTranscriptionClient = CloudVoiceClient()
+        connectionTester: any VoiceConnectionTester = GeminiVoiceConnectionTester()
     ) {
         self.storage = storage
         self.secretStore = secretStore
         self.defaultConfig = defaultConfig
-        self.client = client
+        self.connectionTester = connectionTester
         self.adaptiveVocabulary = AdaptiveVocabularyStore(storage: storage)
         self.cachedConfig = Self.loadConfig(from: storage) ?? defaultConfig
         self.cachedConsentedOrigins = Self.loadConsentedOrigins(from: storage)
@@ -49,58 +49,44 @@ public final class VoiceConfigManager: @unchecked Sendable {
         try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)
     }
 
-    /// Resolves the effective API key: prefers the dedicated voice key, or reuses the shared
-    /// Refine API key when `reuseRefineAPIKey` is enabled and the Refine endpoint matches the voice provider
-    /// (so a single `GEMINI_API_KEY` seamlessly powers both Gemini Live Voice and Gemini 3.8 Flash Refine!).
-    public func effectiveAPIKey(fallbackRefineKey: String? = nil) -> String? {
+    /// Resolves the effective Gemini API key: prefers the dedicated voice key, or shares the
+    /// Refine Gemini API key when `reuseRefineAPIKey` is enabled.
+    public func effectiveAPIKey(sharedRefineKey: String? = nil) -> String? {
         let config = activeConfig
+        guard config.engine.requiresNetwork else { return nil }
         if let dedicated = readDedicatedVoiceAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines),
            !dedicated.isEmpty {
-            let dedicatedMismatch =
-                (config.engine.isGoogleGemini && dedicated.hasPrefix("sk-")) ||
-                (!config.engine.isGoogleGemini && dedicated.hasPrefix("AIza"))
-            if !dedicatedMismatch {
-                return dedicated
-            }
+            return dedicated
         }
-        return resolvedSharedRefineKey(for: config, fallbackRefineKey: fallbackRefineKey)
+        return resolvedSharedGeminiKey(for: config, sharedRefineKey: sharedRefineKey)
     }
 
-    /// Checks whether a candidate Refine API key is provider-compatible with `voiceConfig`.
-    private func resolvedSharedRefineKey(
+    private func resolvedSharedGeminiKey(
         for voiceConfig: VoiceServiceConfig,
-        fallbackRefineKey: String?
+        sharedRefineKey: String?
     ) -> String? {
         guard voiceConfig.reuseRefineAPIKey, voiceConfig.engine.requiresNetwork else {
             return nil
         }
         let candidate: String?
-        if let fallback = fallbackRefineKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !fallback.isEmpty {
-            candidate = fallback
-        } else if let storedRefine = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)?
+        if let provided = sharedRefineKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !provided.isEmpty {
+            candidate = provided
+        } else if let stored = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-            !storedRefine.isEmpty {
-            candidate = storedRefine
+            !stored.isEmpty {
+            candidate = stored
         } else {
             candidate = nil
         }
 
         guard let key = candidate, !key.isEmpty else { return nil }
 
-        let savedRefineConfig = Self.loadRefineConfig(from: storage)
-        if voiceConfig.engine.isGoogleGemini {
-            if let refine = savedRefineConfig {
-                return refine.isGoogleGeminiEndpoint ? key : nil
-            }
-            // No saved refine config yet: accept Google AI Studio keys (`AIza...`), never leak OpenAI `sk-` keys.
-            return key.hasPrefix("sk-") ? nil : key
-        } else {
-            if let refine = savedRefineConfig, refine.isGoogleGeminiEndpoint {
-                return nil
-            }
-            return key.hasPrefix("AIza") ? nil : key
+        if let refine = Self.loadRefineConfig(from: storage) {
+            return refine.isGoogleGeminiEndpoint ? key : nil
         }
+        // No saved refine config yet: never leak an OpenAI `sk-` key to Google Gemini.
+        return key.hasPrefix("sk-") ? nil : key
     }
 
     public func requiresConsent(for config: VoiceServiceConfig? = nil) -> Bool {
@@ -162,18 +148,15 @@ public final class VoiceConfigManager: @unchecked Sendable {
     public func testAndApply(
         draftConfig: VoiceServiceConfig,
         draftAPIKey: String?,
-        fallbackRefineKey: String? = nil
+        sharedRefineKey: String? = nil
     ) async -> Result<ConnectionTestResult, VoiceError> {
         let trimmedDraftKey = draftAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolvedKey: String?
-        if !trimmedDraftKey.isEmpty {
-            resolvedKey = trimmedDraftKey
-        } else {
-            resolvedKey = resolvedSharedRefineKey(for: draftConfig, fallbackRefineKey: fallbackRefineKey)
-        }
+        let resolvedKey: String? = !trimmedDraftKey.isEmpty
+            ? trimmedDraftKey
+            : resolvedSharedGeminiKey(for: draftConfig, sharedRefineKey: sharedRefineKey)
 
         do {
-            let result = try await client.testVoiceConnection(config: draftConfig, apiKey: resolvedKey)
+            let result = try await connectionTester.testVoiceConnection(config: draftConfig, apiKey: resolvedKey)
             try save(config: draftConfig, dedicatedAPIKey: trimmedDraftKey, updateAPIKey: true)
             return .success(result)
         } catch let error as VoiceError {
@@ -183,7 +166,7 @@ public final class VoiceConfigManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - Adaptive Vocabulary Helpers
+    // MARK: - Adaptive Vocabulary
 
     /// Records sanitized short terms harvested from the active window or a user's post-dictation correction.
     /// No-op when `adaptiveVocabularyEnabled` is turned off.
@@ -217,11 +200,10 @@ public final class VoiceConfigManager: @unchecked Sendable {
         now: Date = Date()
     ) -> [String] {
         let config = activeConfig
-        let isAppleOnDevice = !config.engine.isGoogleGemini
+        let isAppleOnDevice = (config.engine == .appleOnDevice)
         let effectiveLimit = limit ?? (isAppleOnDevice ? 10 : 1_000)
-        guard effectiveLimit > 0 else { return [] }
+        guard effectiveLimit > 0, config.adaptiveVocabularyEnabled else { return [] }
 
-        guard config.adaptiveVocabularyEnabled else { return [] }
         return adaptiveVocabulary.rankTerms(
             for: context,
             limit: effectiveLimit,
@@ -243,25 +225,6 @@ public final class VoiceConfigManager: @unchecked Sendable {
 
     public func clearAdaptiveVocabulary() {
         adaptiveVocabulary.clear()
-    }
-
-    public func addLexiconTerm(_ canonical: String, aliases: [String] = [], allowCloud: Bool = true) {
-        let trimmed = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        var updated = activeConfig
-        if let idx = updated.lexicon.firstIndex(where: { $0.canonical.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            updated.lexicon[idx].canonical = trimmed
-            updated.lexicon[idx].allowCloud = allowCloud
-            if !aliases.isEmpty {
-                updated.lexicon[idx].aliases = aliases
-            }
-        } else {
-            updated.lexicon.insert(
-                VoiceLexiconEntry(canonical: trimmed, aliases: aliases, allowCloud: allowCloud),
-                at: 0
-            )
-        }
-        try? save(config: updated)
     }
 
     private static func loadConfig(from storage: ConfigStorage) -> VoiceServiceConfig? {

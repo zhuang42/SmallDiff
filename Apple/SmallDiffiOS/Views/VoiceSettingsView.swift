@@ -40,14 +40,8 @@ struct VoiceSettingsView: View {
         Form {
             Section {
                 Picker("Engine", selection: Binding(
-                    get: { engine == .appleOnDevice ? VoiceEngineKind.appleOnDevice : VoiceEngineKind.geminiLive },
-                    set: { next in
-                        if next == .geminiLive {
-                            applyPreset(.geminiLive1)
-                        } else {
-                            applyPreset(.appleOnDeviceOffline)
-                        }
-                    }
+                    get: { engine },
+                    set: { applyEngine($0) }
                 )) {
                     Text("Gemini Live").tag(VoiceEngineKind.geminiLive)
                     Text("Apple On-Device").tag(VoiceEngineKind.appleOnDevice)
@@ -149,8 +143,8 @@ struct VoiceSettingsView: View {
         }
     }
 
-    private func applyPreset(_ preset: VoiceServicePreset) {
-        let updated = preset.config(preserving: draftConfig())
+    private func applyEngine(_ target: VoiceEngineKind) {
+        let updated = target.defaultConfig(preserving: draftConfig())
         engine = updated.engine
         baseURLString = updated.baseURLString
         modelName = updated.modelName
@@ -168,7 +162,6 @@ struct VoiceSettingsView: View {
             reuseRefineAPIKey: true,
             autoShareToKeyboard: true,
             timeoutSeconds: 25,
-            lexicon: voiceConfigManager.activeConfig.lexicon,
             adaptiveVocabularyEnabled: adaptiveVocabularyEnabled
         )
     }
@@ -178,13 +171,13 @@ struct VoiceSettingsView: View {
         statusMessage = nil
         let draft = draftConfig()
         let key = apiKey
-        let fallbackKey = refineConfigManager.readAPIKey()
+        let sharedKey = refineConfigManager.readAPIKey()
 
         Task {
             let result = await voiceConfigManager.testAndApply(
                 draftConfig: draft,
                 draftAPIKey: key,
-                fallbackRefineKey: fallbackKey
+                sharedRefineKey: sharedKey
             )
             await MainActor.run {
                 isTesting = false

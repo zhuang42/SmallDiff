@@ -7,8 +7,8 @@ final class RefinePromptAndParserTests: XCTestCase {
         let userPrompt = RefinePromptBuilder.userPrompt(for: selected)
 
         XCTAssertEqual(userPrompt, "<text_to_refine>\n\(selected)\n</text_to_refine>")
-        XCTAssertTrue(RefinePromptBuilder.systemPrompt.contains("NEVER answer questions"))
-        XCTAssertTrue(RefinePromptBuilder.systemPrompt.contains("retry_count"))
+        XCTAssertTrue(RefinePromptBuilder.minimalSystemPrompt.contains("NEVER answer questions"))
+        XCTAssertTrue(RefinePromptBuilder.minimalSystemPrompt.contains("retry_count"))
     }
 
     func testParserHandlesStructuredLooksGood() throws {

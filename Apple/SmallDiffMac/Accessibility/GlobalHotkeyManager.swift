@@ -3,11 +3,9 @@ import Carbon.HIToolbox
 import Foundation
 import SmallDiffCore
 
-/// Registers global keyboard shortcuts via Carbon `RegisterEventHotKey`
-/// AND Push-to-Talk `Right ⌥` monitoring via an Accessibility-backed `CGEventTap` (`.defaultTap`):
-/// - `Option + Shift + R`: Refine selection / current sentence
-/// - `Option + Shift + V`: SayKey Live voice dictation or single-pass voice edit (toggle)
-/// - `Hold Right ⌥`: Single-key Push-to-Talk dictation (hold to speak, release to insert)
+/// Registers global keyboard shortcuts for macOS:
+/// - `Option + Shift + R`: Refine selection / current sentence (Carbon `RegisterEventHotKey`)
+/// - `Hold Right ⌥`: Single-key Push-to-Talk dictation (Accessibility-backed `CGEventTap`)
 ///
 /// Why `CGEventTap` (`.defaultTap`) instead of `NSEvent.addGlobalMonitorForEvents`:
 /// - On macOS 15–26, `.defaultTap` routes through `Accessibility` (the single permission SmallDiff
@@ -18,13 +16,11 @@ import SmallDiffCore
 final class GlobalHotkeyManager {
     private static let signature: OSType = 0x534D4446 // 'SMDF'
     private static let refineHotkeyIDValue: UInt32 = 1
-    private static let voiceHotkeyIDValue: UInt32 = 2
     private static let leftAltDeviceMask: UInt64 = 0x0000_0020  // NX_DEVICELALTKEYMASK
     private static let rightAltDeviceMask: UInt64 = 0x0000_0040 // NX_DEVICERALTKEYMASK
 
     private var eventHandler: EventHandlerRef?
     private var refineHotKeyRef: EventHotKeyRef?
-    private var voiceHotKeyRef: EventHotKeyRef?
 
     private var pttEventTap: CFMachPort?
     private var pttRunLoopSource: CFRunLoopSource?
@@ -32,28 +28,23 @@ final class GlobalHotkeyManager {
     private var pttArmWorkItem: DispatchWorkItem?
 
     private let onTrigger: @MainActor () -> Void
-    private let onVoiceTrigger: @MainActor () -> Void
     private let onVoicePushToTalkStart: @MainActor () -> Void
     private let onVoicePushToTalkFinish: @MainActor (Bool) -> Void
     private let onVoicePushToTalkCancel: @MainActor () -> Void
 
     init(
-        voiceTriggerMode: VoiceTriggerMode = .holdRightOption,
         armDelaySeconds: TimeInterval = 0.16,
         minimumActiveSeconds: TimeInterval = 0.25,
         onTrigger: @escaping @MainActor () -> Void,
-        onVoiceTrigger: @escaping @MainActor () -> Void = {},
         onVoicePushToTalkStart: @escaping @MainActor () -> Void = {},
         onVoicePushToTalkFinish: @escaping @MainActor (Bool) -> Void = { _ in },
         onVoicePushToTalkCancel: @escaping @MainActor () -> Void = {}
     ) {
         self.pttStateMachine = PushToTalkStateMachine(
-            mode: voiceTriggerMode,
             armDelaySeconds: armDelaySeconds,
             minimumActiveSeconds: minimumActiveSeconds
         )
         self.onTrigger = onTrigger
-        self.onVoiceTrigger = onVoiceTrigger
         self.onVoicePushToTalkStart = onVoicePushToTalkStart
         self.onVoicePushToTalkFinish = onVoicePushToTalkFinish
         self.onVoicePushToTalkCancel = onVoicePushToTalkCancel
@@ -93,23 +84,15 @@ final class GlobalHotkeyManager {
                 &pressedID
             )
             guard status == noErr,
-                  pressedID.signature == GlobalHotkeyManager.signature else {
+                  pressedID.signature == GlobalHotkeyManager.signature,
+                  pressedID.id == GlobalHotkeyManager.refineHotkeyIDValue else {
                 return OSStatus(eventNotHandledErr)
             }
             let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-            if pressedID.id == GlobalHotkeyManager.refineHotkeyIDValue {
-                Task { @MainActor in
-                    manager.onTrigger()
-                }
-                return noErr
+            Task { @MainActor in
+                manager.onTrigger()
             }
-            if pressedID.id == GlobalHotkeyManager.voiceHotkeyIDValue {
-                Task { @MainActor in
-                    manager.onVoiceTrigger()
-                }
-                return noErr
-            }
-            return OSStatus(eventNotHandledErr)
+            return noErr
         }
 
         let installStatus = InstallEventHandler(
@@ -123,7 +106,6 @@ final class GlobalHotkeyManager {
         guard installStatus == noErr else { return }
 
         let modifiers = UInt32(optionKey | shiftKey)
-
         let refineID = EventHotKeyID(signature: Self.signature, id: Self.refineHotkeyIDValue)
         let regRefine = RegisterEventHotKey(
             UInt32(kVK_ANSI_R),
@@ -138,26 +120,12 @@ final class GlobalHotkeyManager {
             return
         }
 
-        let voiceID = EventHotKeyID(signature: Self.signature, id: Self.voiceHotkeyIDValue)
-        _ = RegisterEventHotKey(
-            UInt32(kVK_ANSI_V),
-            modifiers,
-            voiceID,
-            GetApplicationEventTarget(),
-            0,
-            &voiceHotKeyRef
-        )
-
         _ = ensurePushToTalkTapActive()
     }
 
     func unregister() {
         stopPushToTalkTap()
 
-        if let voiceHotKeyRef {
-            UnregisterEventHotKey(voiceHotKeyRef)
-            self.voiceHotKeyRef = nil
-        }
         if let refineHotKeyRef {
             UnregisterEventHotKey(refineHotKeyRef)
             self.refineHotKeyRef = nil

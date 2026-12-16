@@ -153,17 +153,13 @@ final class GeminiLiveTranscribeTests: XCTestCase {
             engine: .geminiLive,
             baseURLString: "https://generativelanguage.googleapis.com",
             modelName: "gemini-transcribe-live-1",
-            transcriptionMode: .smart,
-            lexicon: [
-                VoiceLexiconEntry(canonical: "SmallDiff", allowCloud: true),
-                VoiceLexiconEntry(canonical: "LocalOnlySecret", allowCloud: false)
-            ]
+            transcriptionMode: .smart
         )
 
         let payload = try GeminiLiveTranscribeSession.makeSetupPayload(
             config: config,
             sourceText: "The meeting is at 2 PM.",
-            contextTerms: ["QuickNote", "retry_count"]
+            contextTerms: ["SmallDiff", "QuickNote", "smalldiff", "retry_count"]
         )
         let setup = try XCTUnwrap(payload["setup"] as? [String: Any])
         XCTAssertEqual(setup["model"] as? String, "models/gemini-transcribe-live-1")
@@ -276,14 +272,13 @@ final class GeminiLiveTranscribeTests: XCTestCase {
             engine: .geminiLive,
             baseURLString: "http://127.0.0.1:\(port)",
             modelName: "gemini-transcribe-live-1",
-            transcriptionMode: .smart,
-            lexicon: [VoiceLexiconEntry(canonical: "SmallDiff", allowCloud: true)]
+            transcriptionMode: .smart
         )
 
         let session = GeminiLiveTranscribeSession(
             config: config,
             apiKey: "AIza-loopback-test",
-            contextTerms: ["QuickNote"],
+            contextTerms: ["SmallDiff", "QuickNote"],
             onEvent: { event in
                 recorder.append(event)
             }

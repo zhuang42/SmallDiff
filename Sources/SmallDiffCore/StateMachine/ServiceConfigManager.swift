@@ -51,8 +51,8 @@ public final class ServiceConfigManager: @unchecked Sendable {
         try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.apiKeyAccount)
     }
 
-    /// Resolves the active Refine API key, seamlessly falling back to the stored Gemini/OpenAI Voice API key
-    /// when provider endpoints match so users only ever enter one Google AI Studio API key.
+    /// Resolves the active Refine API key, reusing the stored Gemini Voice API key
+    /// when targeting a Google Gemini endpoint so users only enter one Google AI Studio key.
     public func effectiveAPIKey(for config: ServiceConfig? = nil) -> String? {
         let target = config ?? activeConfig
         if let direct = readAPIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
@@ -63,24 +63,16 @@ public final class ServiceConfigManager: @unchecked Sendable {
                 return direct
             }
         }
-        guard target.provider == .openAICompatible else { return nil }
+        guard target.isGoogleGeminiEndpoint else { return nil }
         guard let voiceKey = try? secretStore.readSecret(forAccount: SmallDiffStorageKeys.voiceAPIKeyAccount)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
             !voiceKey.isEmpty else {
             return nil
         }
-        let savedVoiceConfig = Self.loadVoiceConfig(from: storage)
-        if target.isGoogleGeminiEndpoint {
-            if let voice = savedVoiceConfig {
-                return voice.engine.isGoogleGemini ? voiceKey : nil
-            }
-            return voiceKey.hasPrefix("sk-") ? nil : voiceKey
-        } else {
-            if let voice = savedVoiceConfig, voice.engine.isGoogleGemini {
-                return nil
-            }
-            return voiceKey.hasPrefix("AIza") ? nil : voiceKey
+        if let voice = Self.loadVoiceConfig(from: storage), voice.engine != .geminiLive {
+            return nil
         }
+        return voiceKey
     }
 
     public func hasConsented(toOrigin originKey: String) -> Bool {

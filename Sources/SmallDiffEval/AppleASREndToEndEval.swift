@@ -511,7 +511,7 @@ enum AppleASREndToEndEval {
         let churnPool = Array(distractors[22_500..<29_500])
         var churnCursor = 0
         var now = baseTime
-        let appleConfig = VoiceServicePreset.appleOnDeviceOffline.config(preserving: .macOSDefault)
+        let appleConfig = VoiceEngineKind.appleOnDevice.defaultConfig(preserving: .macOSDefault)
 
         let activeConditions: [Stage4Condition] = speechTranscriberReady
             ? Stage4Condition.allCases

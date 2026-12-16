@@ -15,7 +15,7 @@ Users highlight English text inside their active editor, review a clear word-lev
 
 | Platform | Entrypoint | Primary Acceptance Environments |
 |---|---|---|
-| **macOS** (`SmallDiffMac`) | Menu bar app (`NSStatusItem`, `LSUIElement`). Highlight text → clean floating `[ Refine ]` pill near selection, or global hotkeys `⌥⇧R` (Refine / current sentence) & **SayKey Voice Dictation** (`Hold Right ⌥` / `Hold Fn` Push-to-Talk, plus `⌥⇧V` hands-free toggle). | TextEdit (plain text), Chrome `<textarea>`, Chromium/Electron editors |
+| **macOS** (`SmallDiffMac`) | Menu bar app (`NSStatusItem`, `LSUIElement`). Highlight text → clean floating `[ Refine ]` pill near selection, or global hotkeys `⌥⇧R` (Refine / current sentence) & **SayKey Voice Dictation** (`Hold Right ⌥` Push-to-Talk). | TextEdit (plain text), Chrome `<textarea>`, Chromium/Electron editors |
 | **iOS** (`SmallDiffiOS` + `SmallDiffKeyboard`) | Companion app for live voice dictation, single-pass **Voice Edit**, Action Button / Shortcuts (`Dictate with SayKey`), and model/lexicon setup. Custom Keyboard Extension provides Voice-First Pad + in-keyboard Refine + offline English QWERTY fallback. | Apple Notes, Messages draft |
 
 - macOS first run guides Accessibility and Microphone permissions.
@@ -62,8 +62,8 @@ Users highlight English text inside their active editor, review a clear word-lev
    - **Google Gemini Transcribe Live 1 (`gemini-transcribe-live-1`)** *(default — exact engine used by Antigravity Voice Dictation)*: Streams 16 kHz mono PCM16 audio in 100 ms chunks over WebSocket (`BidiGenerateContent`) with pre-open PCM buffering, live interim + finalized captions, `SMART` / `VERBATIM` mode toggle, Manual VAD push-to-talk, and zero brittle hidden fallback (surfaces real connection/auth errors transparently).
    - **Apple On-Device (`SpeechAnalyzer` + `DictationTranscriber` on macOS 26+ / iOS 26+)**: 100% offline, zero API key, shared across BOTH macOS and iOS through the exact same `VoiceDictationSession` interface with unpadded high-precision `AnalysisContext.contextualStrings` biasing (up to 10 active ACT-R + PMI terms, validated on real speech to avoid Apple's `K=30..100` FST dilution cliff and latency overhead).
 2. **macOS Single-Key Push-to-Talk & Privacy-Safe Context Grounding**
-   - Hold **`Right ⌥`** (default) or **`Fn`** to speak and release to insert at the caret with native `⌘Z` undo (`⌥⇧V` stays available for hands-free toggle); Left `⌥`, quick accidental taps, and modifier+key chords (`Right ⌥ + key`, `⌥⇧R`) never misfire.
-   - Locally extracts ONLY filenames, code identifiers, and technical acronyms from the active window title and ±200 characters around the caret (strictly skipping password fields, stripping URLs, emails, and API tokens) to enrich Gemini's zero-cost `custom_vocabulary` (up to 1,000 terms alongside `allowCloud == true` Personal Lexicon entries).
+   - Hold **`Right ⌥`** to speak and release to insert at the caret with native `⌘Z` undo (Accessibility-backed `CGEventTap`, zero Input Monitoring prompt); Left `⌥`, quick accidental taps, and modifier+key chords (`Right ⌥ + key`, `⌥⇧R`) never misfire.
+   - Locally extracts ONLY filenames, entities, code identifiers, and technical acronyms from the active window title and ±200 characters around the caret (strictly skipping password fields, stripping URLs, emails, and API tokens) into `AdaptiveVocabularyStore` to bias Gemini Live 1 (top 1,000) and Apple `SpeechAnalyzer` (unpadded top ≤ 10).
 3. **Single-Pass Voice Editing (`source_text`)**
    - When text is highlighted on macOS or drafted on iOS (**Voice Edit**) with Gemini Live 1, passes the selected text (≤ 64 KiB) via `source_text` in `SMART` mode.
    - Spoken instructions (e.g., *"把时间改成明天下午三点半，顺便语气客气一点"*) return the complete updated text in a single pass and promote straight into SmallDiff's inline Word Diff preview (`showDiff == true`) for confirmed replacement with `⌘Z` undo.

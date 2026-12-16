@@ -121,11 +121,7 @@ final class EvalSuiteTests: XCTestCase {
             RefinePromptBuilder.systemPrompt(for: .native)
         )
         XCTAssertTrue(RefinePromptBuilder.systemPrompt(for: .native).contains("Chinglish"))
-
-        // Backward-compatible decoding without defaultStyle key defaults to .minimal
-        let legacyJSON = #"{"provider":"ollama","baseURLString":"http://127.0.0.1:11434","modelName":"gemma4:e4b","timeoutSeconds":15}"#
-        let decoded = try JSONDecoder().decode(ServiceConfig.self, from: Data(legacyJSON.utf8))
-        XCTAssertEqual(decoded.defaultStyle, .minimal)
+        XCTAssertEqual(ServiceConfig.macOSDefault.defaultStyle, .minimal)
 
         let storage = InMemoryConfigStorage()
         let secrets = InMemorySecretStore()

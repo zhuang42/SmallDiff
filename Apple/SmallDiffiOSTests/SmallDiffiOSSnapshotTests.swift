@@ -50,13 +50,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             transcriptionMode: .smart,
             simplifiedChinesePreferred: true,
             reuseRefineAPIKey: true,
-            autoShareToKeyboard: true,
-            lexicon: [
-                VoiceLexiconEntry(canonical: "QuickNote", aliases: ["quick note"], allowCloud: true),
-                VoiceLexiconEntry(canonical: "蓝舟", aliases: [], allowCloud: true),
-                VoiceLexiconEntry(canonical: "SmallDiff", aliases: ["small diff"], allowCloud: true),
-                VoiceLexiconEntry(canonical: "InternalCodename", aliases: [], allowCloud: false)
-            ]
+            autoShareToKeyboard: true
         )
         let voiceConfigManager = VoiceConfigManager(
             storage: InMemoryConfigStorage(),

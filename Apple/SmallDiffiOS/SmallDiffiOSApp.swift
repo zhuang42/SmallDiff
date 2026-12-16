@@ -72,7 +72,7 @@ struct SmallDiffiOSApp: App {
             storage: storage,
             secretStore: secrets,
             defaultConfig: .iOSDefault,
-            client: CloudVoiceClient()
+            connectionTester: GeminiVoiceConnectionTester()
         )
     }
 

@@ -174,12 +174,8 @@ final class SmallDiffMacCoordinator {
 
         if hotkeyManager == nil {
             let manager = GlobalHotkeyManager(
-                voiceTriggerMode: .holdRightOption,
                 onTrigger: { [weak self] in
                     self?.triggerManualRefine()
-                },
-                onVoiceTrigger: { [weak self] in
-                    self?.triggerManualVoice()
                 },
                 onVoicePushToTalkStart: { [weak self] in
                     self?.triggerPushToTalkStart()

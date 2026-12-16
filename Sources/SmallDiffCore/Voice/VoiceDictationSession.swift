@@ -90,7 +90,7 @@ public actor GeminiLiveDictationSession: VoiceDictationSession {
 
     public init(request: VoiceDictationRequest, maxDurationSeconds: Int = 600) {
         self.request = request
-        self.maxBufferedSamples = max(1, maxDurationSeconds) * WAVEncoder.defaultSampleRate
+        self.maxBufferedSamples = max(1, maxDurationSeconds) * VoiceAudioFormat.sampleRate
     }
 
     public func start(onEvent: @escaping @Sendable (VoiceStreamEvent) -> Void) async throws {
@@ -170,7 +170,7 @@ public actor GeminiLiveDictationSession: VoiceDictationSession {
 
         let measuredDuration = audioDurationSeconds > 0
             ? audioDurationSeconds
-            : WAVEncoder.durationSeconds(sampleCount: samples.count)
+            : VoiceAudioFormat.durationSeconds(sampleCount: samples.count)
         return try await liveSession.finishTurn(audioDurationSeconds: measuredDuration)
     }
 
@@ -184,84 +184,19 @@ public actor GeminiLiveDictationSession: VoiceDictationSession {
     }
 }
 
-// MARK: - Batch Cloud Dictation Session (Backwards-Compatible Adapter for Non-Streaming Cloud Engines)
-
-/// RAM-only batch cloud session wrapping `VoiceTranscriptionClient` (`gemini-transcribe-1`, OpenAI, Groq, local Whisper)
-/// so existing saved configurations continue to work seamlessly through the exact same `VoiceDictationSession` protocol.
-public actor BatchCloudDictationSession: VoiceDictationSession {
-    private let request: VoiceDictationRequest
-    private let cloudClient: any VoiceTranscriptionClient
-    private let maxBufferedSamples: Int
-
-    private var samples: [Int16] = []
-    private var isCancelled = false
-
-    public init(
-        request: VoiceDictationRequest,
-        cloudClient: any VoiceTranscriptionClient = CloudVoiceClient(),
-        maxDurationSeconds: Int = 120
-    ) {
-        self.request = request
-        self.cloudClient = cloudClient
-        self.maxBufferedSamples = max(1, maxDurationSeconds) * WAVEncoder.defaultSampleRate
-    }
-
-    public func start(onEvent: @escaping @Sendable (VoiceStreamEvent) -> Void) async throws {
-        guard !isCancelled else { throw VoiceError.cancelled }
-        let baseURL = try request.config.validatedURL()
-        if EndpointTrust.classify(url: baseURL) == .external && (request.apiKey?.isEmpty ?? true) {
-            throw VoiceError.missingAPIKey(request.config.engine.displayName)
-        }
-        onEvent(.connected)
-    }
-
-    public func feedPCM16(_ pcmData: Data) async {
-        guard !isCancelled, !pcmData.isEmpty else { return }
-        let decoded = VoicePCM16Codec.decodeLittleEndian(pcmData)
-        let remaining = maxBufferedSamples - samples.count
-        if remaining > 0 {
-            samples.append(contentsOf: decoded.prefix(remaining))
-        }
-    }
-
-    public func finish(audioDurationSeconds: Double) async throws -> VoiceTranscriptionResult {
-        guard !isCancelled else { throw VoiceError.cancelled }
-        let captured = samples
-        samples.removeAll(keepingCapacity: false)
-
-        let assessment = try VoiceAudioGate.validateForCloudUpload(samples: captured)
-        let wavData = WAVEncoder.encodePCM16Mono(samples: captured)
-        let duration = audioDurationSeconds > 0 ? audioDurationSeconds : assessment.durationSeconds
-
-        return try await cloudClient.transcribe(
-            audioWAVData: wavData,
-            audioDurationSeconds: duration,
-            config: request.config,
-            apiKey: request.apiKey,
-            sourceText: request.sourceText,
-            contextTerms: request.contextTerms
-        )
-    }
-
-    public func cancel() async {
-        isCancelled = true
-        samples.removeAll(keepingCapacity: false)
-    }
-}
-
 // MARK: - Default Provider
 
 public final class DefaultVoiceDictationProvider: VoiceDictationProvider, Sendable {
     public typealias OnDeviceSessionFactory = @Sendable (VoiceDictationRequest) throws -> any VoiceDictationSession
 
-    private let cloudClient: any VoiceTranscriptionClient
+    private let connectionTester: any VoiceConnectionTester
     private let onDeviceSessionFactory: OnDeviceSessionFactory?
 
     public init(
-        cloudClient: any VoiceTranscriptionClient = CloudVoiceClient(),
+        connectionTester: any VoiceConnectionTester = GeminiVoiceConnectionTester(),
         onDeviceSessionFactory: OnDeviceSessionFactory? = nil
     ) {
-        self.cloudClient = cloudClient
+        self.connectionTester = connectionTester
         self.onDeviceSessionFactory = onDeviceSessionFactory
     }
 
@@ -269,11 +204,9 @@ public final class DefaultVoiceDictationProvider: VoiceDictationProvider, Sendab
         switch request.config.engine {
         case .geminiLive:
             return GeminiLiveDictationSession(request: request)
-        case .geminiTranscribe, .openAITranscribe, .openAICompatibleASR:
-            return BatchCloudDictationSession(request: request, cloudClient: cloudClient)
         case .appleOnDevice:
             guard let onDeviceSessionFactory else {
-                throw VoiceError.invalidConfiguration("Apple On-Device speech requires macOS or iOS.")
+                throw VoiceError.invalidConfiguration("Apple On-Device speech requires macOS 26+ or iOS 26+.")
             }
             return try onDeviceSessionFactory(request)
         }
@@ -283,6 +216,6 @@ public final class DefaultVoiceDictationProvider: VoiceDictationProvider, Sendab
         config: VoiceServiceConfig,
         apiKey: String?
     ) async throws -> ConnectionTestResult {
-        try await cloudClient.testVoiceConnection(config: config, apiKey: apiKey)
+        try await connectionTester.testVoiceConnection(config: config, apiKey: apiKey)
     }
 }

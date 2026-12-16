@@ -303,7 +303,7 @@ final class MacVoiceRecorder {
 
         stopAudioEngineAndTimer()
         let remainingChunk = drainStreamChunkBuffer()
-        let duration = WAVEncoder.durationSeconds(sampleCount: currentTotalSampleCount())
+        let duration = VoiceAudioFormat.durationSeconds(sampleCount: currentTotalSampleCount())
         let sourceText = currentSourceText
 
         hudState = .finalizing(
@@ -406,14 +406,14 @@ final class MacVoiceRecorder {
 
         guard let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
-            sampleRate: Double(WAVEncoder.defaultSampleRate),
+            sampleRate: Double(VoiceAudioFormat.sampleRate),
             channels: 1,
             interleaved: true
         ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
             throw VoiceError.invalidConfiguration("Could not initialize 16 kHz mono audio converter.")
         }
 
-        let targetSampleRate = Double(WAVEncoder.defaultSampleRate)
+        let targetSampleRate = Double(VoiceAudioFormat.sampleRate)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
             guard let self else { return }
             let ratio = targetSampleRate / max(1.0, inputFormat.sampleRate)

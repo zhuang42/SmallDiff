@@ -37,11 +37,6 @@ public enum RefinePromptBuilder {
        - When the text ALREADY sounds completely natural and grammatical: {"text":"","status":"looks_good"}
     """
 
-    /// Backward-compatible alias for the default minimal system prompt.
-    public static var systemPrompt: String {
-        minimalSystemPrompt
-    }
-
     public static func systemPrompt(for style: RefineStyle) -> String {
         switch style {
         case .minimal:

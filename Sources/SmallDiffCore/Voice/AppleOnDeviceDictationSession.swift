@@ -35,10 +35,10 @@ public actor AppleOnDeviceDictationSession: VoiceDictationSession {
     }
 
     public static func makeProvider(
-        cloudClient: any VoiceTranscriptionClient = CloudVoiceClient()
+        connectionTester: any VoiceConnectionTester = GeminiVoiceConnectionTester()
     ) -> DefaultVoiceDictationProvider {
         DefaultVoiceDictationProvider(
-            cloudClient: cloudClient,
+            connectionTester: connectionTester,
             onDeviceSessionFactory: { request in
                 AppleOnDeviceDictationSession(request: request)
             }
@@ -88,7 +88,7 @@ public actor AppleOnDeviceDictationSession: VoiceDictationSession {
         // Apple `DictationTranscriber` accepts up to 100 phrases via `AnalysisContext`, though
         // real-audio ablation proved `K<=10` unpadded high-precision hints (from `VoiceConfigManager`)
         // maximize recall and minimize FST latency without the `K=30..100` dilution cliff.
-        let localHints = request.config.cloudApprovedKeywords(mergingContextTerms: request.contextTerms, limit: 100)
+        let localHints = VoiceServiceConfig.sanitizedVocabularyHints(request.contextTerms, limit: 100)
         if !localHints.isEmpty {
             let analysisContext = AnalysisContext()
             analysisContext.contextualStrings[.general] = localHints
@@ -185,7 +185,7 @@ public actor AppleOnDeviceDictationSession: VoiceDictationSession {
         let latencyMs = max(1, Int(Date().timeIntervalSince(startedAt ?? Date()) * 1000))
         let duration = audioDurationSeconds > 0
             ? audioDurationSeconds
-            : WAVEncoder.durationSeconds(sampleCount: totalSampleCount)
+            : VoiceAudioFormat.durationSeconds(sampleCount: totalSampleCount)
 
         return VoiceTranscriptionResult(
             text: combined,
@@ -233,7 +233,7 @@ public actor AppleOnDeviceDictationSession: VoiceDictationSession {
     private static func makePCM16MonoFormat() -> AVAudioFormat? {
         AVAudioFormat(
             commonFormat: .pcmFormatInt16,
-            sampleRate: Double(WAVEncoder.defaultSampleRate),
+            sampleRate: Double(VoiceAudioFormat.sampleRate),
             channels: 1,
             interleaved: true
         )

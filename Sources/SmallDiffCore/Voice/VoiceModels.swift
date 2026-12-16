@@ -1,11 +1,8 @@
 import Foundation
 
-/// Speech-to-text provider powering SayKey voice dictation & single-pass voice editing.
+/// Speech-to-text engine powering SayKey voice dictation & single-pass voice editing.
 public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendable, Equatable {
     case geminiLive
-    case geminiTranscribe
-    case openAITranscribe
-    case openAICompatibleASR
     case appleOnDevice
 
     public var id: String { rawValue }
@@ -14,12 +11,6 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
         switch self {
         case .geminiLive:
             return "Google Gemini Live 1"
-        case .geminiTranscribe:
-            return "Google Gemini Transcribe 1"
-        case .openAITranscribe:
-            return "OpenAI gpt-transcribe"
-        case .openAICompatibleASR:
-            return "OpenAI-Compatible ASR"
         case .appleOnDevice:
             return "Apple On-Device (Offline)"
         }
@@ -29,12 +20,6 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
         switch self {
         case .geminiLive:
             return "Gemini Live · 实时"
-        case .geminiTranscribe:
-            return "Gemini 1 · 中英混杂"
-        case .openAITranscribe:
-            return "GPT · 中英混杂"
-        case .openAICompatibleASR:
-            return "Cloud ASR · 中英"
         case .appleOnDevice:
             return "On-Device · 离线"
         }
@@ -44,51 +29,62 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Identifiable, Sendab
         switch self {
         case .geminiLive:
             return "Real-time WebSocket streaming · 88-lang ZH+EN · single-pass voice edit"
-        case .geminiTranscribe:
-            return "93 languages · Zero Data Retention · 1,000 custom terms & voice edit"
-        case .openAITranscribe:
-            return "ChatGPT Web parity · native ZH+EN code-switching & keywords"
-        case .openAICompatibleASR:
-            return "Groq Whisper, local whisper.cpp, or custom /audio/transcriptions"
         case .appleOnDevice:
             return "100% offline Apple SpeechAnalyzer · zero API key"
         }
     }
 
     public var requiresNetwork: Bool {
-        self != .appleOnDevice
-    }
-
-    public var isGoogleGemini: Bool {
-        self == .geminiLive || self == .geminiTranscribe
-    }
-
-    public var supportsLiveStreaming: Bool {
         self == .geminiLive
     }
 
+    public var supportsLiveStreaming: Bool {
+        true
+    }
+
     public var supportsVoiceEditing: Bool {
-        self == .geminiLive || self == .geminiTranscribe
+        self == .geminiLive
     }
 
     public var supportsSmartMode: Bool {
-        self == .geminiLive || self == .geminiTranscribe || self == .openAITranscribe
-    }
-
-    public var supportsCustomKeywords: Bool {
-        true
+        self == .geminiLive
     }
 
     public var keyLabel: String {
         switch self {
-        case .geminiLive, .geminiTranscribe:
+        case .geminiLive:
             return "Gemini API Key"
-        case .openAITranscribe:
-            return "OpenAI API Key"
-        case .openAICompatibleASR:
-            return "API Key (Optional for local)"
         case .appleOnDevice:
             return "No API Key Required"
+        }
+    }
+
+    public func defaultConfig(preserving existing: VoiceServiceConfig) -> VoiceServiceConfig {
+        switch self {
+        case .geminiLive:
+            return VoiceServiceConfig(
+                engine: .geminiLive,
+                baseURLString: "https://generativelanguage.googleapis.com",
+                modelName: "gemini-transcribe-live-1",
+                transcriptionMode: existing.transcriptionMode,
+                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
+                reuseRefineAPIKey: true,
+                autoShareToKeyboard: existing.autoShareToKeyboard,
+                timeoutSeconds: existing.timeoutSeconds,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
+            )
+        case .appleOnDevice:
+            return VoiceServiceConfig(
+                engine: .appleOnDevice,
+                baseURLString: "apple://on-device",
+                modelName: "Apple Speech (On-Device)",
+                transcriptionMode: .verbatim,
+                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
+                reuseRefineAPIKey: false,
+                autoShareToKeyboard: existing.autoShareToKeyboard,
+                timeoutSeconds: existing.timeoutSeconds,
+                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
+            )
         }
     }
 }
@@ -119,184 +115,6 @@ public enum VoiceTranscriptionMode: String, Codable, CaseIterable, Identifiable,
     }
 }
 
-/// User-confirmed personal vocabulary term (names, projects, technical identifiers).
-/// Honors SayKey PRD §6: per-term `allowCloud` controls whether the term may be sent as a cloud hint.
-public struct VoiceLexiconEntry: Identifiable, Codable, Equatable, Sendable {
-    public let id: UUID
-    public var canonical: String
-    public var aliases: [String]
-    public var allowCloud: Bool
-
-    public init(
-        id: UUID = UUID(),
-        canonical: String,
-        aliases: [String] = [],
-        allowCloud: Bool = true
-    ) {
-        self.id = id
-        self.canonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.aliases = aliases
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        self.allowCloud = allowCloud
-    }
-
-    public static let starterSamples: [VoiceLexiconEntry] = [
-        VoiceLexiconEntry(canonical: "SmallDiff", aliases: ["small diff"], allowCloud: true),
-        VoiceLexiconEntry(canonical: "QuickNote", aliases: ["quick note"], allowCloud: true),
-        VoiceLexiconEntry(canonical: "PR", aliases: [], allowCloud: true),
-        VoiceLexiconEntry(canonical: "Xcode", aliases: ["x code"], allowCloud: true)
-    ]
-}
-
-public enum VoiceTriggerMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case holdRightOption
-    case holdFn
-    case toggleShortcutOnly
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .holdRightOption:
-            return "Hold Right ⌥"
-        case .holdFn:
-            return "Hold Fn (🌐)"
-        case .toggleShortcutOnly:
-            return "⌥⇧V Only"
-        }
-    }
-
-    public var shortKeyLabel: String {
-        switch self {
-        case .holdRightOption:
-            return "Right ⌥"
-        case .holdFn:
-            return "Fn"
-        case .toggleShortcutOnly:
-            return "⌥ ⇧ V"
-        }
-    }
-
-    public var shortDescription: String {
-        switch self {
-        case .holdRightOption:
-            return "Hold Right Option to dictate, release to insert (⌥⇧V also toggles)."
-        case .holdFn:
-            return "Hold Fn / Globe key to dictate, release to insert (⌥⇧V also toggles)."
-        case .toggleShortcutOnly:
-            return "Press ⌥⇧V to start and ↩ or ⌥⇧V to insert."
-        }
-    }
-}
-
-public enum VoiceServicePreset: String, CaseIterable, Identifiable, Sendable {
-    case geminiLive1
-    case geminiTranscribe1
-    case openAIGPTTranscribe
-    case groqWhisper
-    case appleOnDeviceOffline
-
-    /// Focused active SayKey dictation engines shown in macOS & iOS Settings:
-    /// Google Gemini Transcribe Live 1 (exact Antigravity Voice Dictation engine) + Apple On-Device.
-    public static let focusedPresets: [VoiceServicePreset] = [
-        .geminiLive1,
-        .appleOnDeviceOffline
-    ]
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .geminiLive1:
-            return "Gemini Live 1"
-        case .geminiTranscribe1:
-            return "Gemini 1 Batch"
-        case .openAIGPTTranscribe:
-            return "OpenAI gpt-transcribe"
-        case .groqWhisper:
-            return "Groq Whisper Turbo"
-        case .appleOnDeviceOffline:
-            return "Apple On-Device"
-        }
-    }
-
-    public func config(preserving existing: VoiceServiceConfig) -> VoiceServiceConfig {
-        switch self {
-        case .geminiLive1:
-            return VoiceServiceConfig(
-                engine: .geminiLive,
-                baseURLString: "https://generativelanguage.googleapis.com",
-                modelName: "gemini-transcribe-live-1",
-                transcriptionMode: existing.transcriptionMode,
-                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
-                reuseRefineAPIKey: true,
-                autoShareToKeyboard: existing.autoShareToKeyboard,
-                timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode,
-                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
-            )
-        case .geminiTranscribe1:
-            return VoiceServiceConfig(
-                engine: .geminiTranscribe,
-                baseURLString: "https://generativelanguage.googleapis.com",
-                modelName: "gemini-transcribe-1",
-                transcriptionMode: existing.transcriptionMode,
-                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
-                reuseRefineAPIKey: true,
-                autoShareToKeyboard: existing.autoShareToKeyboard,
-                timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode,
-                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
-            )
-        case .openAIGPTTranscribe:
-            return VoiceServiceConfig(
-                engine: .openAITranscribe,
-                baseURLString: "https://api.openai.com/v1",
-                modelName: "gpt-transcribe",
-                transcriptionMode: existing.transcriptionMode,
-                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
-                reuseRefineAPIKey: true,
-                autoShareToKeyboard: existing.autoShareToKeyboard,
-                timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode,
-                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
-            )
-        case .groqWhisper:
-            return VoiceServiceConfig(
-                engine: .openAICompatibleASR,
-                baseURLString: "https://api.groq.com/openai/v1",
-                modelName: "whisper-large-v3-turbo",
-                transcriptionMode: .verbatim,
-                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
-                reuseRefineAPIKey: false,
-                autoShareToKeyboard: existing.autoShareToKeyboard,
-                timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode,
-                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
-            )
-        case .appleOnDeviceOffline:
-            return VoiceServiceConfig(
-                engine: .appleOnDevice,
-                baseURLString: "apple://on-device",
-                modelName: "Apple Speech (On-Device)",
-                transcriptionMode: .verbatim,
-                simplifiedChinesePreferred: existing.simplifiedChinesePreferred,
-                reuseRefineAPIKey: false,
-                autoShareToKeyboard: existing.autoShareToKeyboard,
-                timeoutSeconds: existing.timeoutSeconds,
-                lexicon: existing.lexicon,
-                triggerMode: existing.triggerMode,
-                adaptiveVocabularyEnabled: existing.adaptiveVocabularyEnabled
-            )
-        }
-    }
-}
-
 public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     public var engine: VoiceEngineKind
     public var baseURLString: String
@@ -306,8 +124,6 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
     public var reuseRefineAPIKey: Bool
     public var autoShareToKeyboard: Bool
     public var timeoutSeconds: TimeInterval
-    public var lexicon: [VoiceLexiconEntry]
-    public var triggerMode: VoiceTriggerMode
     public var adaptiveVocabularyEnabled: Bool
 
     public init(
@@ -319,8 +135,6 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         reuseRefineAPIKey: Bool = true,
         autoShareToKeyboard: Bool = true,
         timeoutSeconds: TimeInterval = 25,
-        lexicon: [VoiceLexiconEntry] = [],
-        triggerMode: VoiceTriggerMode = .holdRightOption,
         adaptiveVocabularyEnabled: Bool = true
     ) {
         self.engine = engine
@@ -331,8 +145,6 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         self.reuseRefineAPIKey = reuseRefineAPIKey
         self.autoShareToKeyboard = autoShareToKeyboard
         self.timeoutSeconds = timeoutSeconds
-        self.lexicon = lexicon
-        self.triggerMode = triggerMode
         self.adaptiveVocabularyEnabled = adaptiveVocabularyEnabled
     }
 
@@ -345,8 +157,6 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         reuseRefineAPIKey: true,
         autoShareToKeyboard: true,
         timeoutSeconds: 25,
-        lexicon: [],
-        triggerMode: .toggleShortcutOnly,
         adaptiveVocabularyEnabled: true
     )
 
@@ -359,39 +169,8 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         reuseRefineAPIKey: true,
         autoShareToKeyboard: false,
         timeoutSeconds: 25,
-        lexicon: [],
-        triggerMode: .holdRightOption,
         adaptiveVocabularyEnabled: true
     )
-
-    private enum CodingKeys: String, CodingKey {
-        case engine
-        case baseURLString
-        case modelName
-        case transcriptionMode
-        case simplifiedChinesePreferred
-        case reuseRefineAPIKey
-        case autoShareToKeyboard
-        case timeoutSeconds
-        case lexicon
-        case triggerMode
-        case adaptiveVocabularyEnabled
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.engine = try container.decodeIfPresent(VoiceEngineKind.self, forKey: .engine) ?? .geminiLive
-        self.baseURLString = try container.decodeIfPresent(String.self, forKey: .baseURLString) ?? "https://generativelanguage.googleapis.com"
-        self.modelName = try container.decodeIfPresent(String.self, forKey: .modelName) ?? "gemini-transcribe-live-1"
-        self.transcriptionMode = try container.decodeIfPresent(VoiceTranscriptionMode.self, forKey: .transcriptionMode) ?? .smart
-        self.simplifiedChinesePreferred = try container.decodeIfPresent(Bool.self, forKey: .simplifiedChinesePreferred) ?? true
-        self.reuseRefineAPIKey = try container.decodeIfPresent(Bool.self, forKey: .reuseRefineAPIKey) ?? true
-        self.autoShareToKeyboard = try container.decodeIfPresent(Bool.self, forKey: .autoShareToKeyboard) ?? true
-        self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 25
-        self.lexicon = try container.decodeIfPresent([VoiceLexiconEntry].self, forKey: .lexicon) ?? []
-        self.triggerMode = try container.decodeIfPresent(VoiceTriggerMode.self, forKey: .triggerMode) ?? .holdRightOption
-        self.adaptiveVocabularyEnabled = try container.decodeIfPresent(Bool.self, forKey: .adaptiveVocabularyEnabled) ?? true
-    }
 
     public var normalizedBaseURL: URL? {
         guard engine.requiresNetwork else { return nil }
@@ -439,53 +218,22 @@ public struct VoiceServiceConfig: Codable, Equatable, Sendable {
         return url
     }
 
-    /// Returns unique, non-empty biasing terms, placing any legacy manually-confirmed `lexicon`
-    /// entries (`allowCloud == true`) followed by context-ranked adaptive terms (for zero-config users
-    /// with an empty manual lexicon, ranked adaptive terms occupy positions 0..<limit).
-    public func cloudApprovedKeywords(mergingContextTerms contextTerms: [String] = [], limit: Int = 50) -> [String] {
+    /// Trims, deduplicates case-insensitively, and caps ranked adaptive vocabulary hints for ASR biasing.
+    public static func sanitizedVocabularyHints(_ terms: [String], limit: Int) -> [String] {
+        guard limit > 0 else { return [] }
         var seen = Set<String>()
         var result: [String] = []
+        result.reserveCapacity(min(terms.count, limit))
 
-        func appendIfNew(_ raw: String) {
+        for raw in terms {
             let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty, result.count < limit else { return }
+            guard !term.isEmpty else { continue }
             if seen.insert(term.lowercased()).inserted {
                 result.append(term)
+                if result.count >= limit { break }
             }
         }
-
-        for entry in lexicon where entry.allowCloud {
-            appendIfNew(entry.canonical)
-            if result.count >= limit { break }
-        }
-        for term in contextTerms {
-            appendIfNew(term)
-            if result.count >= limit { break }
-        }
         return result
-    }
-
-    /// Bilingual ZH+EN code-switching prompt engineered for `gpt-transcribe` & Whisper-family models.
-    /// Explicitly specifies Simplified Chinese when preferred (avoids Traditional Chinese drift)
-    /// and preserves English technical terms, acronyms, names, and code identifiers verbatim.
-    public func bilingualSystemPrompt(contextTerms: [String] = []) -> String {
-        let scriptDirective = simplifiedChinesePreferred
-            ? "请使用简体中文"
-            : "保持口述中文习惯"
-        let modeDirective: String
-        switch transcriptionMode {
-        case .smart:
-            modeDirective = "自然去除口头禅和明显自我纠正，保留原意、否定词与数字。"
-        case .verbatim:
-            modeDirective = "忠实逐字转写，仅添加必要标点，不要改写或翻译。"
-        }
-        var base = "以下是中英混杂的日常与技术口述。\(scriptDirective)，完整保留原有英文单词、缩写、人名、项目名和代码标识符，不要把英文翻译成中文，也不要把中文翻译成英文。\(modeDirective)"
-
-        let terms = cloudApprovedKeywords(mergingContextTerms: contextTerms, limit: 20)
-        if !terms.isEmpty {
-            base += " 常用词表参考：" + terms.joined(separator: "、") + "。"
-        }
-        return base
     }
 }
 

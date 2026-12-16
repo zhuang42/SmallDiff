@@ -5,7 +5,7 @@ import SmallDiffCore
 
 /// Thread-safe in-memory PCM16 chunker (16 kHz mono). Never persists audio to disk.
 /// Yields ~100 ms raw PCM16 chunks (`3,200 bytes`) for any `VoiceDictationSession`
-/// (Google Gemini Transcribe Live 1 or Apple On-Device SpeechAnalyzer / SFSpeechRecognizer).
+/// (Google Gemini Live 1 or Apple SpeechAnalyzer On-Device).
 private final class PCM16StreamBox: @unchecked Sendable {
     private let lock = NSLock()
     private var streamBuffer: [Int16] = []
@@ -13,7 +13,7 @@ private final class PCM16StreamBox: @unchecked Sendable {
     private let maxSamples: Int
     private let streamChunkSampleCount: Int = 1_600 // 100 ms @ 16 kHz
 
-    init(maxDurationSeconds: Int = 60, sampleRate: Int = WAVEncoder.defaultSampleRate) {
+    init(maxDurationSeconds: Int = 60, sampleRate: Int = VoiceAudioFormat.sampleRate) {
         self.maxSamples = maxDurationSeconds * sampleRate
         self.streamBuffer.reserveCapacity(streamChunkSampleCount * 2)
     }
@@ -145,7 +145,7 @@ final class VoiceRecorder: ObservableObject {
     init(
         voiceConfigManager: VoiceConfigManager,
         refineConfigManager: ServiceConfigManager,
-        voiceClient: VoiceTranscriptionClient = CloudVoiceClient(),
+        connectionTester: any VoiceConnectionTester = GeminiVoiceConnectionTester(),
         dictationProvider: (any VoiceDictationProvider)? = nil,
         initialText: String = "",
         initialProviderBadge: String? = nil,
@@ -157,7 +157,7 @@ final class VoiceRecorder: ObservableObject {
     ) {
         self.voiceConfigManager = voiceConfigManager
         self.refineConfigManager = refineConfigManager
-        self.dictationProvider = dictationProvider ?? AppleOnDeviceDictationSession.makeProvider(cloudClient: voiceClient)
+        self.dictationProvider = dictationProvider ?? AppleOnDeviceDictationSession.makeProvider(connectionTester: connectionTester)
         self.text = initialText
         self.lastProviderBadge = initialProviderBadge
         self.phase = initialPhase
@@ -177,7 +177,7 @@ final class VoiceRecorder: ObservableObject {
         var apiKey: String? = nil
         if config.engine.requiresNetwork {
             apiKey = voiceConfigManager.effectiveAPIKey(
-                fallbackRefineKey: refineConfigManager.effectiveAPIKey()
+                sharedRefineKey: refineConfigManager.effectiveAPIKey()
             )
             if let url = config.normalizedBaseURL,
                EndpointTrust.classify(url: url) == .external,
@@ -307,7 +307,7 @@ final class VoiceRecorder: ObservableObject {
 
             guard let targetFormat = AVAudioFormat(
                 commonFormat: .pcmFormatInt16,
-                sampleRate: Double(WAVEncoder.defaultSampleRate),
+                sampleRate: Double(VoiceAudioFormat.sampleRate),
                 channels: 1,
                 interleaved: true
             ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
@@ -411,7 +411,7 @@ final class VoiceRecorder: ObservableObject {
 
         let (leftoverChunk, totalSamples) = streamBox?.drainRemaining() ?? (chunk: nil, totalSamples: 0)
         streamBox = nil
-        let duration = WAVEncoder.durationSeconds(sampleCount: totalSamples)
+        let duration = VoiceAudioFormat.durationSeconds(sampleCount: totalSamples)
 
         guard let session = activeSession, let config = activeConfig else {
             reset()

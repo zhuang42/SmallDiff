@@ -1,70 +1,17 @@
 import Foundation
 
-/// Pure-Swift RIFF/WAVE encoder for 16 kHz mono 16-bit signed linear PCM audio.
-/// Keeps uploads lightweight (~32 KB/s, so a 10s utterance is ~320 KB) for sub-second cloud transcription.
-public enum WAVEncoder {
-    public static let defaultSampleRate: Int = 16_000
-    public static let headerByteCount: Int = 44
+/// Shared 16 kHz mono signed PCM16 streaming format constants.
+public enum VoiceAudioFormat {
+    public static let sampleRate: Int = 16_000
 
-    public static func encodePCM16Mono(samples: [Int16], sampleRate: Int = defaultSampleRate) -> Data {
-        let safeSampleRate = max(8_000, sampleRate)
-        let channels: UInt16 = 1
-        let bitsPerSample: UInt16 = 16
-        let byteRate = UInt32(safeSampleRate) * UInt32(channels) * UInt32(bitsPerSample / 8)
-        let blockAlign = channels * (bitsPerSample / 8)
-        let dataSize = UInt32(samples.count * MemoryLayout<Int16>.size)
-        let riffChunkSize = UInt32(36) &+ dataSize
-
-        var data = Data()
-        data.reserveCapacity(headerByteCount + Int(dataSize))
-
-        // RIFF header
-        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
-        appendLittleEndian(riffChunkSize, to: &data)
-        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
-
-        // fmt subchunk
-        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
-        appendLittleEndian(UInt32(16), to: &data)          // PCM subchunk size
-        appendLittleEndian(UInt16(1), to: &data)           // PCM audio format
-        appendLittleEndian(channels, to: &data)
-        appendLittleEndian(UInt32(safeSampleRate), to: &data)
-        appendLittleEndian(byteRate, to: &data)
-        appendLittleEndian(blockAlign, to: &data)
-        appendLittleEndian(bitsPerSample, to: &data)
-
-        // data subchunk
-        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
-        appendLittleEndian(dataSize, to: &data)
-
-        for sample in samples {
-            appendLittleEndian(sample, to: &data)
-        }
-
-        return data
-    }
-
-    public static func durationSeconds(sampleCount: Int, sampleRate: Int = defaultSampleRate) -> Double {
+    public static func durationSeconds(sampleCount: Int, sampleRate: Int = Self.sampleRate) -> Double {
         guard sampleRate > 0 else { return 0 }
         return Double(sampleCount) / Double(sampleRate)
-    }
-
-    public static func durationSeconds(wavData: Data, sampleRate: Int = defaultSampleRate) -> Double {
-        guard wavData.count > headerByteCount, sampleRate > 0 else { return 0 }
-        let sampleCount = (wavData.count - headerByteCount) / MemoryLayout<Int16>.size
-        return Double(sampleCount) / Double(sampleRate)
-    }
-
-    private static func appendLittleEndian<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
-        var le = value.littleEndian
-        withUnsafeBytes(of: &le) { bytes in
-            data.append(contentsOf: bytes)
-        }
     }
 }
 
 /// Local energy gate preventing pure silence or sub-quarter-second accidental taps
-/// from being sent to cloud ASR endpoints (eliminates Whisper/ASR silence hallucinations per SayKey PRD §6).
+/// from finalizing cloud ASR turns.
 public enum VoiceAudioGate {
     public struct Assessment: Equatable, Sendable {
         public let durationSeconds: Double
@@ -103,12 +50,12 @@ public enum VoiceAudioGate {
         return Float(sqrt(sumSquares / Double(samples.count)))
     }
 
-    public static func assess(samples: [Int16], sampleRate: Int = WAVEncoder.defaultSampleRate) -> Assessment {
+    public static func assess(samples: [Int16], sampleRate: Int = VoiceAudioFormat.sampleRate) -> Assessment {
         guard !samples.isEmpty, sampleRate > 0 else {
             return Assessment(durationSeconds: 0, rmsLevel: 0, peakLevel: 0, activeFrameRatio: 0, hasSpeech: false)
         }
 
-        let duration = WAVEncoder.durationSeconds(sampleCount: samples.count, sampleRate: sampleRate)
+        let duration = VoiceAudioFormat.durationSeconds(sampleCount: samples.count, sampleRate: sampleRate)
         var sumSquares: Double = 0
         var peak: Float = 0
         for sample in samples {
@@ -150,7 +97,7 @@ public enum VoiceAudioGate {
         )
     }
 
-    public static func validateForCloudUpload(samples: [Int16], sampleRate: Int = WAVEncoder.defaultSampleRate) throws -> Assessment {
+    public static func validateForCloudUpload(samples: [Int16], sampleRate: Int = VoiceAudioFormat.sampleRate) throws -> Assessment {
         guard !samples.isEmpty else {
             throw VoiceError.emptyAudio
         }

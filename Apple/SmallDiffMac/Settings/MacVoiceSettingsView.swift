@@ -24,8 +24,6 @@ struct MacVoiceSettingsView: View {
     @State private var statusMessage: String?
     @State private var isError = false
 
-    private static let macPresets: [VoiceServicePreset] = VoiceServicePreset.focusedPresets
-
     init(
         voiceConfigManager: VoiceConfigManager,
         refineConfigManager: ServiceConfigManager,
@@ -98,21 +96,21 @@ struct MacVoiceSettingsView: View {
 
     private var enginePicker: some View {
         HStack(spacing: 10) {
-            ForEach(Self.macPresets) { preset in
-                let isSelected = isPresetSelected(preset)
+            ForEach(VoiceEngineKind.allCases) { option in
+                let isSelected = (engine == option)
                 Button {
-                    applyPreset(preset)
+                    applyEngine(option)
                 } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: preset == .geminiLive1 ? "waveform.circle.fill" : "cpu")
+                        Image(systemName: option == .geminiLive ? "waveform.circle.fill" : "cpu")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(preset == .geminiLive1 ? "Google Gemini Live 1" : "Apple On-Device")
+                            Text(option == .geminiLive ? "Google Gemini Live 1" : "Apple On-Device")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            Text(preset == .geminiLive1 ? "Real-time ZH+EN · Voice Edit" : "100% Offline · No Key")
+                            Text(option == .geminiLive ? "Real-time ZH+EN · Voice Edit" : "100% Offline · No Key")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -154,9 +152,7 @@ struct MacVoiceSettingsView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 SecureField(
-                    engine.isGoogleGemini
-                        ? "AIza… (shared automatically with Gemini Refine)"
-                        : "Paste API Key (stored in Keychain)",
+                    "AIza… (shared automatically with Gemini Refine)",
                     text: $dedicatedAPIKey
                 )
                 .textFieldStyle(.roundedBorder)
@@ -322,18 +318,8 @@ struct MacVoiceSettingsView: View {
 
     // MARK: - Helpers & Actions
 
-    private func isPresetSelected(_ preset: VoiceServicePreset) -> Bool {
-        switch preset {
-        case .geminiLive1: return engine == .geminiLive
-        case .geminiTranscribe1: return engine == .geminiTranscribe
-        case .openAIGPTTranscribe: return engine == .openAITranscribe
-        case .groqWhisper: return engine == .openAICompatibleASR
-        case .appleOnDeviceOffline: return engine == .appleOnDevice
-        }
-    }
-
-    private func applyPreset(_ preset: VoiceServicePreset) {
-        let updated = preset.config(preserving: draftConfig)
+    private func applyEngine(_ target: VoiceEngineKind) {
+        let updated = target.defaultConfig(preserving: draftConfig)
         engine = updated.engine
         baseURLString = updated.baseURLString
         modelName = updated.modelName
@@ -349,10 +335,8 @@ struct MacVoiceSettingsView: View {
             transcriptionMode: transcriptionMode,
             simplifiedChinesePreferred: simplifiedChinesePreferred,
             reuseRefineAPIKey: true,
-            autoShareToKeyboard: true,
+            autoShareToKeyboard: false,
             timeoutSeconds: 25,
-            lexicon: voiceConfigManager.activeConfig.lexicon,
-            triggerMode: .holdRightOption,
             adaptiveVocabularyEnabled: adaptiveVocabularyEnabled
         )
     }
@@ -362,13 +346,13 @@ struct MacVoiceSettingsView: View {
         statusMessage = nil
         let draft = draftConfig
         let key = dedicatedAPIKey
-        let fallbackKey = refineConfigManager.readAPIKey()
+        let sharedKey = refineConfigManager.readAPIKey()
 
         Task {
             let result = await voiceConfigManager.testAndApply(
                 draftConfig: draft,
                 draftAPIKey: key,
-                fallbackRefineKey: fallbackKey
+                sharedRefineKey: sharedKey
             )
             await MainActor.run {
                 isTesting = false

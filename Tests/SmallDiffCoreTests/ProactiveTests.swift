@@ -83,20 +83,7 @@ final class ProactiveFilterAndConfigTests: XCTestCase {
             proactiveEnabled: true
         )
         XCTAssertFalse(cloudOpenAI.supportsOnDeviceProactive, "Cloud endpoints must never allow silent Proactive traffic")
-
-        // Legacy v0.2.x JSON without `proactiveEnabled` must safely decode to `false` (opt-in).
-        let legacyJSON = """
-        {
-          "provider": "ollama",
-          "baseURLString": "http://127.0.0.1:11434",
-          "modelName": "gemma4:e4b",
-          "timeoutSeconds": 15,
-          "defaultStyle": "native"
-        }
-        """
-        let decodedLegacy = try JSONDecoder().decode(ServiceConfig.self, from: Data(legacyJSON.utf8))
-        XCTAssertFalse(decodedLegacy.proactiveEnabled)
-        XCTAssertEqual(decodedLegacy.defaultStyle, .native)
+        XCTAssertFalse(ServiceConfig.macOSDefault.proactiveEnabled)
 
         // Round-trip `proactiveEnabled: true`.
         var enabledConfig = ServiceConfig.macOSDefault
