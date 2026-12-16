@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox
 import SwiftUI
 import SmallDiffCore
@@ -520,19 +521,41 @@ final class FloatingPanelController {
 
     /// Invoked when the user holds Right Option (`Right ⌥`) past the arm delay.
     func triggerVoicePushToTalkStart() {
-        guard let voiceRecorder, !voiceRecorder.hudState.isVisible else { return }
+        guard let voiceRecorder else { return }
+        if case .error = voiceRecorder.hudState {
+            cancelVoiceTurn()
+        }
+        guard !voiceRecorder.hudState.isVisible else { return }
         startVoiceCapture(isPushToTalk: true)
     }
 
     /// Invoked when the user releases their held Push-to-Talk key.
     func triggerVoicePushToTalkFinish(tooShort: Bool) {
         guard let voiceRecorder, voiceTriggeredByHold else { return }
-        if tooShort || !voiceRecorder.hudState.isListening {
-            // Silently discard accidental brief holds without flashing an error popover.
+
+        switch voiceRecorder.hudState {
+        case .awaitingExternalConsent, .error:
+            // Keep first-time cloud consent and actionable errors (missing API key, mic denied)
+            // on screen after the user releases Right Option so they can approve or open Settings.
+            voiceTriggeredByHold = false
+            return
+        case .connecting:
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                // macOS is showing the first-run Microphone alert; hand off to interactive HUD mode.
+                voiceTriggeredByHold = false
+                return
+            }
             cancelVoiceTurn()
             return
+        case .listening:
+            if tooShort {
+                cancelVoiceTurn()
+                return
+            }
+            finishVoiceTurn()
+        case .idle, .finalizing:
+            voiceTriggeredByHold = false
         }
-        finishVoiceTurn()
     }
 
     func cancelVoiceTurnFromPushToTalk() {
@@ -544,9 +567,7 @@ final class FloatingPanelController {
         guard let voiceRecorder else { return }
 
         if IsSecureEventInputEnabled() {
-            if !isPushToTalk {
-                showToast("Voice dictation is disabled inside password fields.")
-            }
+            showToast("Voice dictation paused: Secure Keyboard Entry is active.")
             return
         }
 
@@ -1221,7 +1242,7 @@ final class FloatingPanelController {
 
     private func showOrUpdateVoiceHUD(state: MacVoiceHUDState) {
         let cfg = voiceConfigManager?.activeConfig ?? .macOSDefault
-        let holdKeyLabel = voiceTriggeredByHold ? cfg.triggerMode.shortKeyLabel : nil
+        let holdKeyLabel = voiceTriggeredByHold ? VoiceTriggerMode.holdRightOption.shortKeyLabel : nil
         let rootView = VoiceHUDView(
             state: state,
             engineBadge: cfg.engine.shortBadge,

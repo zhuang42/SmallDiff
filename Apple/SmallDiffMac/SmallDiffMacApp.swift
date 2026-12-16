@@ -157,7 +157,6 @@ final class SmallDiffMacCoordinator {
         voiceManager.onConfigChanged = { [weak self] updated in
             Task { @MainActor [weak self] in
                 self?.activeVoiceConfig = updated
-                self?.hotkeyManager?.updateVoiceTriggerMode(updated.triggerMode)
                 self?.onStatusChanged?()
             }
         }
@@ -175,7 +174,7 @@ final class SmallDiffMacCoordinator {
 
         if hotkeyManager == nil {
             let manager = GlobalHotkeyManager(
-                voiceTriggerMode: activeVoiceConfig.triggerMode,
+                voiceTriggerMode: .holdRightOption,
                 onTrigger: { [weak self] in
                     self?.triggerManualRefine()
                 },
@@ -236,7 +235,6 @@ final class SmallDiffMacCoordinator {
     func handleVoiceConfigUpdated() {
         voiceConfigManager.reloadFromStorage()
         activeVoiceConfig = voiceConfigManager.activeConfig
-        hotkeyManager?.updateVoiceTriggerMode(activeVoiceConfig.triggerMode)
         onStatusChanged?()
     }
 
@@ -260,16 +258,6 @@ final class SmallDiffMacCoordinator {
         onStatusChanged?()
     }
 
-    func setVoiceTriggerMode(_ mode: VoiceTriggerMode) {
-        var updated = voiceConfigManager.activeConfig
-        guard updated.triggerMode != mode else { return }
-        updated.triggerMode = mode
-        try? voiceConfigManager.save(config: updated)
-        activeVoiceConfig = voiceConfigManager.activeConfig
-        hotkeyManager?.updateVoiceTriggerMode(mode)
-        onStatusChanged?()
-    }
-
     func triggerManualRefine() {
         guard isAccessibilityTrusted && isEnabled else {
             showMainWindow(tab: .general)
@@ -287,7 +275,13 @@ final class SmallDiffMacCoordinator {
     }
 
     func triggerPushToTalkStart() {
-        guard isAccessibilityTrusted else { return }
+        if !isAccessibilityTrusted {
+            refreshAccessibilityTrust()
+        }
+        guard isAccessibilityTrusted else {
+            showMainWindow(tab: .general)
+            return
+        }
         panelController.triggerVoicePushToTalkStart()
     }
 
@@ -373,14 +367,27 @@ final class SmallDiffMacCoordinator {
         let status = AccessibilityPermissions.currentStatus(prompt: false)
         let changed = status != trustStatus
         trustStatus = status
-        if status.isUsable && isEnabled {
-            panelController.start()
+        let tapActive: Bool
+        if status.isUsable {
+            tapActive = hotkeyManager?.ensurePushToTalkTapActive() ?? true
+            if isEnabled {
+                panelController.start()
+            } else {
+                panelController.stop()
+            }
+        } else {
+            hotkeyManager?.stopPushToTalkTap()
+            panelController.stop()
+            tapActive = false
+        }
+
+        if status.isUsable && tapActive {
             trustPollTimer?.invalidate()
             trustPollTimer = nil
         } else {
-            panelController.stop()
             startTrustPollingIfNeeded()
         }
+
         if changed {
             onStatusChanged?()
         }
@@ -408,7 +415,8 @@ final class SmallDiffMacCoordinator {
     }
 
     private func startTrustPollingIfNeeded() {
-        guard !isAccessibilityTrusted, trustPollTimer == nil else { return }
+        let needsPushToTalkTap = hotkeyManager != nil && !(hotkeyManager?.isPushToTalkTapActive ?? false)
+        guard (!isAccessibilityTrusted || needsPushToTalkTap), trustPollTimer == nil else { return }
         trustPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshAccessibilityTrust()

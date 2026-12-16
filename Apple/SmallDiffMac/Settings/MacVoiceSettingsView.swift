@@ -352,7 +352,7 @@ struct MacVoiceSettingsView: View {
             autoShareToKeyboard: true,
             timeoutSeconds: 25,
             lexicon: voiceConfigManager.activeConfig.lexicon,
-            triggerMode: voiceConfigManager.activeConfig.triggerMode,
+            triggerMode: .holdRightOption,
             adaptiveVocabularyEnabled: adaptiveVocabularyEnabled
         )
     }

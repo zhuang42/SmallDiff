@@ -10,7 +10,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        let storage = UserDefaultsConfigStorage(suiteName: SmallDiffStorageKeys.sharedAppGroupID)
+        let storage = UserDefaultsConfigStorage(suiteName: SharedAppGroup.resolve())
         let secrets = KeychainSecretStore(accessGroup: SharedKeychainAccessGroup.resolve())
         let configManager = ServiceConfigManager(
             storage: storage,

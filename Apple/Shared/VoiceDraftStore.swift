@@ -56,7 +56,7 @@ struct VoiceDraftStore {
 
     static var shared: VoiceDraftStore {
         let group = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SmallDiffStorageKeys.sharedAppGroupID
+            forSecurityApplicationGroupIdentifier: SharedAppGroup.resolve()
         )
         return VoiceDraftStore(directory: group?.appendingPathComponent("Library/Caches/SayKey"))
     }

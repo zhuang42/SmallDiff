@@ -66,6 +66,8 @@ targets:
         PRODUCT_NAME: SmallDiffKeyboard
         PRODUCT_MODULE_NAME: SmallDiffKeyboard
         PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.ios.keyboard
+        SMALLDIFF_APP_GROUP_ID: group.com.smalldiff.shared
+        CURRENT_PROJECT_VERSION: "16"
         INFOPLIST_FILE: SmallDiffKeyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: SmallDiffKeyboard/SmallDiffKeyboard.entitlements
         SWIFT_VERSION: "5.0"
@@ -89,6 +91,8 @@ targets:
         PRODUCT_NAME: SmallDiff
         PRODUCT_MODULE_NAME: SmallDiffiOS
         PRODUCT_BUNDLE_IDENTIFIER: com.smalldiff.ios
+        SMALLDIFF_APP_GROUP_ID: group.com.smalldiff.shared
+        CURRENT_PROJECT_VERSION: "16"
         INFOPLIST_FILE: SmallDiffiOS/Info.plist
         CODE_SIGN_ENTITLEMENTS: SmallDiffiOS/SmallDiffiOS.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

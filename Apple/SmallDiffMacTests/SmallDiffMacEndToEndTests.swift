@@ -485,6 +485,138 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         XCTAssertGreaterThan(winOrigin.y, focusedWindow.minY)
     }
 
+    func testGlobalHotkeyManagerPushToTalkDispatchAndRightOptionDeviceRelease() async throws {
+        // Verify CGEventFlags mapping, including releasing Right Option while Left Option remains held.
+        let rightAltOnlyFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x0000_0040)
+        XCTAssertEqual(
+            GlobalHotkeyManager.mapModifiers(rightAltOnlyFlags, keyCode: PushToTalkStateMachine.rightOptionKeyCode),
+            [.option]
+        )
+
+        let leftAltRemainingFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x0000_0020)
+        XCTAssertEqual(
+            GlobalHotkeyManager.mapModifiers(leftAltRemainingFlags, keyCode: PushToTalkStateMachine.rightOptionKeyCode),
+            []
+        )
+
+        var startCount = 0
+        var finishedTooShortFlags: [Bool] = []
+        var cancelCount = 0
+
+        let manager = GlobalHotkeyManager(
+            voiceTriggerMode: .holdRightOption,
+            armDelaySeconds: 0.03,
+            minimumActiveSeconds: 0.04,
+            onTrigger: {},
+            onVoicePushToTalkStart: { startCount += 1 },
+            onVoicePushToTalkFinish: { tooShort in finishedTooShortFlags.append(tooShort) },
+            onVoicePushToTalkCancel: { cancelCount += 1 }
+        )
+
+        // Left Option must never trigger Push-to-Talk.
+        manager.processPushToTalkFlagsChanged(
+            keyCode: PushToTalkStateMachine.leftOptionKeyCode,
+            modifiers: [.option]
+        )
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(startCount, 0)
+
+        // Right Option + letter chord during arming must disarm cleanly.
+        manager.processPushToTalkFlagsChanged(
+            keyCode: PushToTalkStateMachine.rightOptionKeyCode,
+            modifiers: [.option]
+        )
+        manager.processPushToTalkKeyDown(keyCode: 8) // 'C'
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(startCount, 0)
+
+        // Holding Right Option past arm delay starts dictation; releasing after minimumActiveSeconds finishes cleanly.
+        let holdStart = Date()
+        manager.processPushToTalkFlagsChanged(
+            keyCode: PushToTalkStateMachine.rightOptionKeyCode,
+            modifiers: [.option],
+            now: holdStart
+        )
+        try await waitUntil(timeoutSeconds: 1.0) { startCount == 1 }
+
+        try await Task.sleep(nanoseconds: 60_000_000)
+        manager.processPushToTalkFlagsChanged(
+            keyCode: PushToTalkStateMachine.rightOptionKeyCode,
+            modifiers: [],
+            now: Date()
+        )
+        try await waitUntil(timeoutSeconds: 1.0) { finishedTooShortFlags.count == 1 }
+        XCTAssertEqual(finishedTooShortFlags, [false])
+        XCTAssertEqual(cancelCount, 0)
+    }
+
+    func testPushToTalkReleasePreservesConsentAndMissingKeyHUDAndRetriesFromError() async throws {
+        let storage = InMemoryConfigStorage()
+        let secrets = InMemorySecretStore()
+        let refineClient = StaticMockClient(revised: "Refined.")
+        let configManager = ServiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: .macOSDefault,
+            client: refineClient
+        )
+        let voiceConfigManager = VoiceConfigManager(
+            storage: storage,
+            secretStore: secrets,
+            defaultConfig: .macOSDefault
+        )
+        let voiceRecorder = MacVoiceRecorder(voiceConfigManager: voiceConfigManager)
+        let session = RefineSessionController(client: refineClient, configManager: configManager)
+        let monitor = AXSelectionMonitor()
+        let panelController = FloatingPanelController(
+            session: session,
+            monitor: monitor,
+            voiceConfigManager: voiceConfigManager,
+            voiceRecorder: voiceRecorder
+        )
+        defer {
+            voiceRecorder.cancel()
+            panelController.stop()
+        }
+
+        // 1. First-time Gemini Live Push-to-Talk without external consent must show consent HUD
+        //    AND keep it visible when the user releases Right Option.
+        panelController.triggerVoicePushToTalkStart()
+        guard case .awaitingExternalConsent(_, let originKey, _) = voiceRecorder.hudState else {
+            return XCTFail("Expected awaitingExternalConsent HUD, got \(voiceRecorder.hudState)")
+        }
+
+        panelController.triggerVoicePushToTalkFinish(tooShort: true)
+        if case .awaitingExternalConsent = voiceRecorder.hudState {
+            // Preserved cleanly so user can click Allow & Record.
+        } else {
+            XCTFail("Releasing Right Option must NOT dismiss the first-time consent HUD; got \(voiceRecorder.hudState)")
+        }
+
+        // 2. Once consented, missing API key error HUD must ALSO survive releasing Right Option.
+        voiceConfigManager.recordConsent(forOrigin: originKey)
+        voiceRecorder.cancel()
+
+        panelController.triggerVoicePushToTalkStart()
+        guard case .error(_, let isMissingKey, _) = voiceRecorder.hudState, isMissingKey else {
+            return XCTFail("Expected missing-API-key error HUD, got \(voiceRecorder.hudState)")
+        }
+
+        panelController.triggerVoicePushToTalkFinish(tooShort: false)
+        guard case .error(_, let stillMissingKey, _) = voiceRecorder.hudState, stillMissingKey else {
+            return XCTFail("Releasing Right Option must NOT dismiss the missing-API-key error HUD; got \(voiceRecorder.hudState)")
+        }
+
+        // 3. Holding Right Option again while an error HUD is displayed must re-run instead of silently no-oping.
+        voiceConfigManager.resetConsents()
+        panelController.triggerVoicePushToTalkStart()
+        if case .awaitingExternalConsent = voiceRecorder.hudState {
+            // Successfully dismissed the old error HUD and entered the fresh consent turn.
+        } else {
+            XCTFail("Expected fresh turn after holding Right Option from error state, got \(voiceRecorder.hudState)")
+        }
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

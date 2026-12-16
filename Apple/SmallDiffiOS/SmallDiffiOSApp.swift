@@ -60,7 +60,7 @@ struct SmallDiffiOSApp: App {
     private let voiceConfigManager: VoiceConfigManager
 
     init() {
-        let storage = UserDefaultsConfigStorage(suiteName: SmallDiffStorageKeys.sharedAppGroupID)
+        let storage = UserDefaultsConfigStorage(suiteName: SharedAppGroup.resolve())
         let secrets = KeychainSecretStore(accessGroup: SharedKeychainAccessGroup.resolve())
         self.configManager = ServiceConfigManager(
             storage: storage,
