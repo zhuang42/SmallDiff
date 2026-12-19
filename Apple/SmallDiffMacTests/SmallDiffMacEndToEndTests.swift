@@ -621,10 +621,18 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
             let role = view.accessibilityRole()?.rawValue ?? ""
             let subrole = view.accessibilitySubrole()?.rawValue
             let isProtected = subrole == NSAccessibility.Subrole.secureTextField.rawValue
+            // Mirror real cross-process AXUIElementCopyAttributeValue(node, kAXEnabledAttribute):
+            // NSView's default isAccessibilityEnabled() returns false when AXEnabled is unsupported
+            // (e.g. NSTextView inherits from NSView, not NSControl), whereas AXUIElement returns
+            // kAXErrorAttributeUnsupported (nil) whenever isAccessibilitySelectorAllowed is false.
+            let enabledSelector = NSSelectorFromString("isAccessibilityEnabled")
+            let isEnabled: Bool? = view.isAccessibilitySelectorAllowed(enabledSelector)
+                ? view.isAccessibilityEnabled()
+                : nil
             return AXNodeEditabilitySnapshot(
                 role: role,
                 subrole: subrole,
-                isEnabled: view.isAccessibilityEnabled(),
+                isEnabled: isEnabled,
                 isProtectedContent: isProtected,
                 canSetValue: view.isAccessibilitySelectorAllowed(NSSelectorFromString("setAccessibilityValue:")),
                 canSetSelectedText: view.isAccessibilitySelectorAllowed(NSSelectorFromString("setAccessibilitySelectedText:")),
