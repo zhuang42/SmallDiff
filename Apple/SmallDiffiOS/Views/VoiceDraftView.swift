@@ -6,29 +6,27 @@ import SmallDiffCore
 struct VoiceDraftView: View {
     let voiceConfigManager: VoiceConfigManager
     let refineConfigManager: ServiceConfigManager
+    @ObservedObject var dictationHost: SayKeyDictationHost
     @Binding var autoStartSignal: UUID?
 
     @StateObject private var recorder: VoiceRecorder
     @Environment(\.scenePhase) private var scene
     @State private var onDeviceLocale = "zh-CN"
-    @State private var sharedDraft: VoiceDraft?
     @State private var isShowingVoiceSettings = false
     @State private var isRefiningDraft = false
     @State private var refinedPreviewText: String?
     @State private var activeConfig: VoiceServiceConfig
     @FocusState private var isEditingTranscript: Bool
 
-    private let store: VoiceDraftStore
     private let refineClient: RefineServiceClient
 
     init(
         voiceConfigManager: VoiceConfigManager,
         refineConfigManager: ServiceConfigManager,
+        dictationHost: SayKeyDictationHost,
         autoStartSignal: Binding<UUID?> = .constant(nil),
-        store: VoiceDraftStore = .shared,
         refineClient: RefineServiceClient = LLMClient(),
         initialDraftText: String = "",
-        initialSharedDraft: VoiceDraft? = nil,
         initialPhase: VoiceRecorder.Phase = .idle,
         initialInterimText: String = "",
         initialIsVoiceEditing: Bool = false,
@@ -37,18 +35,24 @@ struct VoiceDraftView: View {
     ) {
         self.voiceConfigManager = voiceConfigManager
         self.refineConfigManager = refineConfigManager
+        self.dictationHost = dictationHost
         self._autoStartSignal = autoStartSignal
-        self.store = store
         self.refineClient = refineClient
         let config = voiceConfigManager.activeConfig
         self._activeConfig = State(initialValue: config)
-        self._sharedDraft = State(initialValue: initialSharedDraft)
         self._recorder = StateObject(
             wrappedValue: VoiceRecorder(
                 voiceConfigManager: voiceConfigManager,
                 refineConfigManager: refineConfigManager,
+                audioHolder: dictationHost.audioHolder,
+                isBackgroundHostHolding: { [weak dictationHost] in
+                    dictationHost?.isSessionActive ?? false
+                },
+                isBackgroundHostBusy: { [weak dictationHost] in
+                    dictationHost?.isActivelyRecordingOrProcessing ?? false
+                },
                 initialText: initialDraftText,
-                initialProviderBadge: initialSharedDraft?.providerLabel ?? (initialDraftText.isEmpty ? nil : config.engine.shortBadge),
+                initialProviderBadge: initialDraftText.isEmpty ? nil : config.engine.shortBadge,
                 initialPhase: initialPhase,
                 initialInterimText: initialInterimText,
                 initialIsVoiceEditing: initialIsVoiceEditing,
@@ -62,13 +66,14 @@ struct VoiceDraftView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        keyboardMicSessionCard
                         engineStatusStrip
                         transcriptSurface
                         if let refinedPreviewText {
                             refinedSuggestionCard(refinedPreviewText)
                         }
-                        if let message = recorder.message {
+                        if let message = recorder.message ?? dictationHost.statusMessage {
                             statusNotice(message, isError: recorder.isErrorMessage)
                         }
                     }
@@ -96,6 +101,7 @@ struct VoiceDraftView: View {
             .sheet(isPresented: $isShowingVoiceSettings, onDismiss: {
                 voiceConfigManager.reloadFromStorage()
                 activeConfig = voiceConfigManager.activeConfig
+                dictationHost.renewIdleTimerIfActive()
             }) {
                 NavigationStack {
                     VoiceSettingsView(
@@ -112,37 +118,52 @@ struct VoiceDraftView: View {
             .confirmationDialog(
                 "Send Audio to Cloud Speech API?",
                 isPresented: Binding(
-                    get: { recorder.pendingCloudConsentDestination != nil },
-                    set: { if !$0 { recorder.dismissCloudConsent() } }
+                    get: {
+                        recorder.pendingCloudConsentDestination != nil
+                            || dictationHost.pendingCloudConsentDestination != nil
+                    },
+                    set: { isPresented in
+                        if !isPresented {
+                            recorder.dismissCloudConsent()
+                            dictationHost.dismissCloudConsent()
+                        }
+                    }
                 ),
                 titleVisibility: .visible
             ) {
                 Button("Allow & Start Dictating") {
-                    recorder.approveCloudConsentAndStart()
+                    if dictationHost.pendingCloudConsentDestination != nil {
+                        Task { await dictationHost.approveCloudConsent() }
+                    } else {
+                        recorder.approveCloudConsentAndStart()
+                    }
                 }
                 Button("Switch to Apple On-Device") {
-                    recorder.dismissCloudConsent()
-                    let offline = VoiceEngineKind.appleOnDevice.defaultConfig(preserving: activeConfig)
-                    try? voiceConfigManager.save(config: offline)
-                    activeConfig = offline
-                    recorder.start(onDeviceLocale: onDeviceLocale)
+                    if dictationHost.pendingCloudConsentDestination != nil {
+                        Task {
+                            await dictationHost.switchToAppleOnDeviceAndArm()
+                            activeConfig = voiceConfigManager.activeConfig
+                        }
+                    } else {
+                        recorder.dismissCloudConsent()
+                        let offline = VoiceEngineKind.appleOnDevice.defaultConfig(preserving: activeConfig)
+                        try? voiceConfigManager.save(config: offline)
+                        activeConfig = offline
+                        recorder.start(onDeviceLocale: onDeviceLocale)
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     recorder.dismissCloudConsent()
+                    dictationHost.dismissCloudConsent()
                 }
             } message: {
-                Text("Your spoken audio (and local adaptive vocabulary hints) will be sent to \(recorder.pendingCloudConsentDestination ?? "the configured cloud API") for real-time bilingual transcription. SmallDiff never saves audio to disk.")
+                let destination = dictationHost.pendingCloudConsentDestination
+                    ?? recorder.pendingCloudConsentDestination
+                    ?? "the configured cloud API"
+                Text("Your spoken audio (and local adaptive vocabulary hints) will be sent to \(destination) for real-time bilingual transcription. SmallDiff never saves audio to disk.")
             }
             .onAppear {
                 activeConfig = voiceConfigManager.activeConfig
-                if sharedDraft == nil {
-                    sharedDraft = store.pending()
-                }
-                recorder.onTranscriptReady = { text, badge in
-                    if voiceConfigManager.activeConfig.autoShareToKeyboard {
-                        publishDraft(text: text, providerLabel: badge)
-                    }
-                }
                 consumeAutoStartIfNeeded()
             }
             .onChange(of: autoStartSignal) { _, _ in
@@ -151,22 +172,10 @@ struct VoiceDraftView: View {
             .onDisappear {
                 recorder.cancel()
             }
-            .task(id: sharedDraft?.id) {
-                guard let draft = sharedDraft else { return }
-                let remaining = max(0, draft.expires.timeIntervalSinceNow)
-                guard remaining > 0 else { return }
-                try? await Task.sleep(for: .seconds(remaining))
-                if !Task.isCancelled, sharedDraft?.id == draft.id {
-                    sharedDraft = store.pending()
-                }
-            }
             .onChange(of: scene) { _, phase in
                 if phase == .active {
                     voiceConfigManager.reloadFromStorage()
                     activeConfig = voiceConfigManager.activeConfig
-                    if sharedDraft != nil {
-                        sharedDraft = store.pending()
-                    }
                     consumeAutoStartIfNeeded()
                 } else if phase == .background {
                     if recorder.phase == .recording {
@@ -177,18 +186,92 @@ struct VoiceDraftView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
-                recorder.cancel("Recording interrupted.", isError: false)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
-                if let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                   reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                    recorder.cancel("Audio device disconnected.", isError: false)
+                if recorder.phase == .recording || recorder.phase == .authorizing {
+                    recorder.cancel("Recording interrupted.", isError: false)
                 }
             }
         }
     }
 
     // MARK: - Subviews
+
+    private var keyboardMicSessionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(dictationHost.isSessionActive ? Color.green : Color(uiColor: .tertiaryLabel))
+                    .frame(width: 9, height: 9)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(dictationHost.isSessionActive ? "Keyboard Voice Armed" : "In-Keyboard Voice Off")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(keyboardSessionSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 4)
+
+                if dictationHost.isSessionActive {
+                    Button("Stop") {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await dictationHost.end(reason: nil) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.red)
+                } else {
+                    Button("Arm Mic") {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        Task { await dictationHost.activate(fromKeyboardLaunch: false) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+
+            if dictationHost.showReturnToAppBanner && dictationHost.isSessionActive {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.uturn.backward.circle.fill")
+                        .foregroundStyle(.green)
+                    Text("Tap ◀ in the top-left to return to your app and dictate directly in the keyboard.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    dictationHost.isSessionActive ? Color.green.opacity(0.28) : Color.clear,
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private var keyboardSessionSubtitle: String {
+        switch dictationHost.phase {
+        case .off:
+            return "Arm once for 5 min of instant in-keyboard dictation."
+        case .recording:
+            return "Listening in keyboard…"
+        case .processing:
+            return "Finalizing keyboard transcript…"
+        case .ready, .done, .failed:
+            return "Speak in any app without switching · Auto-off after 5 min idle"
+        }
+    }
 
     private var engineStatusStrip: some View {
         Button {
@@ -244,7 +327,7 @@ struct VoiceDraftView: View {
     private var transcriptSurface: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Transcript")
+                Text("Scratchpad")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
 
@@ -320,7 +403,7 @@ struct VoiceDraftView: View {
                     }
                 }
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
             } else {
                 if recorder.phase == .recording && !recorder.isVoiceEditingDraft && !recorder.liveInterimText.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -357,115 +440,72 @@ struct VoiceDraftView: View {
                     TextEditor(text: $recorder.text)
                         .font(.body)
                         .scrollContentBackground(.hidden)
-                        .frame(minHeight: 140)
+                        .frame(minHeight: 126)
                         .focused($isEditingTranscript)
                         .disabled(recorder.phase != .idle)
                         .accessibilityLabel("Voice transcript")
                 }
             }
 
-            if let sharedDraft {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Ready in SmallDiff Keyboard")
-                            .font(.caption.weight(.semibold))
-                        Text("Tap ◀ Back in the top-left to return and tap Insert at Cursor.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Withdraw") {
-                        withdrawSharedDraft(sharedDraft)
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
             if !isEmptyText {
-                VStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        if activeConfig.engine.supportsVoiceEditing {
-                            Button {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                isEditingTranscript = false
-                                recorder.start(onDeviceLocale: onDeviceLocale, editingDraft: true)
-                            } label: {
-                                Label("Voice Edit", systemImage: "mic.fill")
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .disabled(recorder.phase != .idle)
-                        }
-
+                HStack(spacing: 6) {
+                    if activeConfig.engine.supportsVoiceEditing {
                         Button {
-                            refineCurrentDraft()
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            isEditingTranscript = false
+                            recorder.start(onDeviceLocale: onDeviceLocale, editingDraft: true)
                         } label: {
-                            if isRefiningDraft {
-                                ProgressView()
-                            } else {
-                                Label("Refine", systemImage: "wand.and.stars")
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(isRefiningDraft || recorder.phase != .idle)
-
-                        Button {
-                            UIPasteboard.general.string = recorder.text
-                            recorder.isErrorMessage = false
-                            recorder.message = "Copied to clipboard."
-                        } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("Voice Edit", systemImage: "mic.fill")
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .fixedSize(horizontal: true, vertical: false)
-
-                        Spacer(minLength: 2)
-
-                        Button(role: .destructive) {
-                            if let sharedDraft {
-                                withdrawSharedDraft(sharedDraft)
-                            }
-                            recorder.text = ""
-                            refinedPreviewText = nil
-                            recorder.message = nil
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .accessibilityLabel("Clear transcript")
+                        .disabled(recorder.phase != .idle)
                     }
 
-                    if sharedDraft == nil || sharedDraft?.text != recorder.text {
-                        Button {
-                            publishDraft(
-                                text: recorder.text,
-                                providerLabel: recorder.lastProviderBadge ?? activeConfig.engine.shortBadge
-                            )
-                        } label: {
-                            Label("Send Draft to SmallDiff Keyboard", systemImage: "keyboard")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
+                    Button {
+                        refineCurrentDraft()
+                    } label: {
+                        if isRefiningDraft {
+                            ProgressView()
+                        } else {
+                            Label("Refine", systemImage: "wand.and.stars")
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(isRefiningDraft || recorder.phase != .idle)
+
+                    Button {
+                        UIPasteboard.general.string = recorder.text
+                        recorder.isErrorMessage = false
+                        recorder.message = "Copied to clipboard."
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Spacer(minLength: 2)
+
+                    Button(role: .destructive) {
+                        recorder.text = ""
+                        refinedPreviewText = nil
+                        recorder.message = nil
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Clear transcript")
                 }
                 .disabled(recorder.phase != .idle)
             }
@@ -495,10 +535,9 @@ struct VoiceDraftView: View {
 
             HStack {
                 Spacer()
-                Button("Apply & Share to Keyboard") {
+                Button("Apply") {
                     recorder.text = revised
                     refinedPreviewText = nil
-                    publishDraft(text: revised, providerLabel: "SmallDiff Refined")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -543,7 +582,6 @@ struct VoiceDraftView: View {
                 .frame(maxWidth: 220)
             }
 
-            // Live audio waveform / elapsed duration
             HStack(spacing: 12) {
                 waveformBars
                 if recorder.phase == .recording {
@@ -554,7 +592,6 @@ struct VoiceDraftView: View {
             }
             .frame(height: 26)
 
-            // Primary tactile Voice Orb (76x76 pt ergonomic thumb target)
             HStack(spacing: 28) {
                 if recorder.phase == .recording || recorder.phase == .transcribing {
                     Button {
@@ -609,7 +646,6 @@ struct VoiceDraftView: View {
                 .accessibilityLabel(recorder.phase == .recording ? "Stop speaking" : "Tap to speak")
 
                 if recorder.phase == .recording || recorder.phase == .transcribing {
-                    // Balanced spacer to keep orb dead-center
                     Color.clear.frame(width: 48, height: 48)
                 }
             }
@@ -694,29 +730,6 @@ struct VoiceDraftView: View {
             isEditingTranscript = false
             recorder.start(onDeviceLocale: onDeviceLocale)
         }
-    }
-
-    private func publishDraft(text: String, providerLabel: String?) {
-        isEditingTranscript = false
-        do {
-            let published = try store.publish(text, providerLabel: providerLabel)
-            sharedDraft = published
-            VoiceHandoffBridge.notifyDraftReady()
-            recorder.isErrorMessage = false
-            recorder.message = nil
-        } catch {
-            recorder.isErrorMessage = true
-            recorder.message = "Could not share draft with keyboard. You can still use Copy."
-        }
-    }
-
-    private func withdrawSharedDraft(_ draft: VoiceDraft) {
-        if !store.take(draft), store.pending() == draft {
-            recorder.isErrorMessage = true
-            recorder.message = "Could not withdraw draft. Try again."
-            return
-        }
-        sharedDraft = nil
     }
 
     private func refineCurrentDraft() {

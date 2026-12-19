@@ -57,43 +57,53 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             secretStore: InMemorySecretStore(),
             defaultConfig: voiceConfig
         )
-        let snapshotDraftStore = VoiceDraftStore(directory: nil)
+        let snapshotChannel = SayKeyBridgeChannel(directory: nil, postSignal: { _ in })
+        let armedHost = SayKeyDictationHost(
+            voiceConfigManager: voiceConfigManager,
+            refineConfigManager: configManager,
+            channel: snapshotChannel,
+            audioHolder: BackgroundAudioHolder(observeSystemNotifications: false),
+            enableDarwinObserver: false,
+            initialPhase: .ready,
+            initialShowReturnBanner: true,
+            initialIdleExpiresAt: Date().addingTimeInterval(300)
+        )
+        let offHost = SayKeyDictationHost(
+            voiceConfigManager: voiceConfigManager,
+            refineConfigManager: configManager,
+            channel: snapshotChannel,
+            audioHolder: BackgroundAudioHolder(observeSystemNotifications: false),
+            enableDarwinObserver: false,
+            initialPhase: .off
+        )
 
-        // 1. Companion App — Flagship SayKey Gemini Live Cloud Bilingual Voice Tab (Idle, Dark)
+        // 1. Companion App — SayKey Armed Keyboard Mic + Return-to-App Banner (Dark)
         try renderiOSSnapshot(
             VoiceDraftView(
                 voiceConfigManager: voiceConfigManager,
                 refineConfigManager: configManager,
-                store: snapshotDraftStore
+                dictationHost: armedHost
             ),
             size: CGSize(width: 393, height: 852),
             style: .dark,
             fileName: "01_ios_saykey_voice_idle_dark.png"
         )
 
-        // 2. Companion App — SayKey Bilingual ZH+EN Transcript Ready & Voice Edit Action (Light)
+        // 2. Companion App — SayKey Bilingual ZH+EN Scratchpad Ready & Voice Edit Action (Light)
         let bilingualSample = "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge，等我跑完 SmallDiff 的 CI 测试再发版。"
-        let sampleDraft = VoiceDraft(
-            id: UUID(),
-            text: bilingualSample,
-            created: Date(),
-            lifetimeSeconds: 90,
-            providerLabel: "Gemini Live · 实时"
-        )
         try renderiOSSnapshot(
             VoiceDraftView(
                 voiceConfigManager: voiceConfigManager,
                 refineConfigManager: configManager,
-                store: snapshotDraftStore,
-                initialDraftText: bilingualSample,
-                initialSharedDraft: sampleDraft
+                dictationHost: offHost,
+                initialDraftText: bilingualSample
             ),
             size: CGSize(width: 393, height: 852),
             style: .light,
             fileName: "02_ios_saykey_voice_result_light.png"
         )
 
-        // 3. Companion App — SayKey Cloud Voice & Personal Lexicon Settings (Light)
+        // 3. Companion App — SayKey Voice Settings (Light)
         try renderiOSSnapshot(
             NavigationStack {
                 VoiceSettingsView(
@@ -106,7 +116,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             fileName: "03_ios_voice_settings_light.png"
         )
 
-        // 4. Companion App — Models Tab (SayKey Voice + English Refine Settings, Light)
+        // 4. Companion App — Settings Tab (Light)
         try renderiOSSnapshot(
             IOSSettingsView(
                 configManager: configManager,
@@ -117,20 +127,45 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             fileName: "04_ios_model_settings_light.png"
         )
 
-        // 5 & 6. Custom Keyboard — Voice-First Pad (Tap to Speak, Dark & Light)
-        let voicePadProxy = MockKeyboardDocumentProxy(fullText: "发给蓝舟：", selectionRange: NSRange(location: 4, length: 0))
-        let voicePadModel = KeyboardStateModel(
-            proxy: voicePadProxy,
+        let aliveUntil = Date().timeIntervalSince1970 + 60
+        let readyHostState = SayKeyHostState(
+            phase: .ready,
+            aliveUntil: aliveUntil,
+            idleExpiresAt: Date().timeIntervalSince1970 + 300,
+            commandID: 1,
+            audioLevel: 0,
+            elapsedSeconds: 0,
+            partialText: "",
+            resultID: 1,
+            resultText: nil,
+            resultTimestamp: nil,
+            engineBadge: "Gemini Live · 实时",
+            isVoiceEdit: false,
+            errorMessage: nil,
+            needsCloudConsent: false
+        )
+
+        // 5. Custom Keyboard — Route A Armed Voice Pad + 1-Tap Undo Pill (Dark)
+        let readyProxy = MockKeyboardDocumentProxy(fullText: "发给蓝舟：好的我马上看", selectionRange: NSRange(location: 11, length: 0))
+        let readyVoiceModel = KeyboardStateModel(
+            proxy: readyProxy,
             configManager: configManager,
             voiceConfigManager: voiceConfigManager,
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
-            drafts: snapshotDraftStore
+            channel: snapshotChannel,
+            initialHostState: readyHostState,
+            initialUndoInsertion: KeyboardUndoInsertion(
+                insertedCharacterCount: 6,
+                replacedOriginalText: nil,
+                documentID: readyProxy.documentIdentifier,
+                previewText: "好的我马上看"
+            )
         )
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
-                model: voicePadModel,
+                model: readyVoiceModel,
                 onAdvanceNextKeyboard: {},
                 nextKeyboardTarget: nil,
                 nextKeyboardAction: nil
@@ -141,9 +176,21 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             ignoreSafeArea: true,
             fileName: "05_ios_keyboard_voice_pad_dark.png"
         )
+
+        // 6. Custom Keyboard — Route A Unarmed Voice Pad ("Enable SayKey Mic", Light)
+        let offProxy = MockKeyboardDocumentProxy(fullText: "发给蓝舟：", selectionRange: NSRange(location: 4, length: 0))
+        let offVoiceModel = KeyboardStateModel(
+            proxy: offProxy,
+            configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
+            client: SnapshotStubClient(outcome: .looksGood),
+            hasFullAccess: true,
+            needsInputModeSwitchKey: true,
+            channel: snapshotChannel
+        )
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
-                model: voicePadModel,
+                model: offVoiceModel,
                 onAdvanceNextKeyboard: {},
                 nextKeyboardTarget: nil,
                 nextKeyboardAction: nil
@@ -155,27 +202,36 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             fileName: "06_ios_keyboard_voice_pad_light.png"
         )
 
-        // 7. Custom Keyboard — Voice Pad with Ready Mixed ZH+EN Draft + 1-Tap Insert at Cursor (Dark)
-        let tempDraftDir = FileManager.default.temporaryDirectory.appendingPathComponent("saykey-snap-\(UUID().uuidString)")
-        addTeardownBlock { try? FileManager.default.removeItem(at: tempDraftDir) }
-        let readyDraftStore = VoiceDraftStore(directory: tempDraftDir)
-        try readyDraftStore.publish("跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。", providerLabel: "Gemini Live · 实时")
-        let readyProxy = MockKeyboardDocumentProxy(fullText: "", selectionRange: NSRange(location: 0, length: 0))
-        let readyModel = KeyboardStateModel(
-            proxy: readyProxy,
+        // 7. Custom Keyboard — Route A Live In-Keyboard Recording Waveform + Real-Time Caption (Dark)
+        let liveRecordingState = SayKeyHostState(
+            phase: .recording,
+            aliveUntil: aliveUntil,
+            idleExpiresAt: Date().timeIntervalSince1970 + 300,
+            commandID: 2,
+            audioLevel: 0.78,
+            elapsedSeconds: 4,
+            partialText: "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge…",
+            resultID: 1,
+            resultText: nil,
+            resultTimestamp: nil,
+            engineBadge: "Gemini Live · 实时",
+            isVoiceEdit: false,
+            errorMessage: nil,
+            needsCloudConsent: false
+        )
+        let liveModel = KeyboardStateModel(
+            proxy: offProxy,
             configManager: configManager,
             voiceConfigManager: voiceConfigManager,
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
-            drafts: readyDraftStore
+            channel: snapshotChannel,
+            initialHostState: liveRecordingState
         )
-        readyModel.refreshOnAppear(hasFullAccess: true, needsInputModeSwitchKey: true)
-        XCTAssertNotNil(readyModel.previewDraft)
-
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
-                model: readyModel,
+                model: liveModel,
                 onAdvanceNextKeyboard: {},
                 nextKeyboardTarget: nil,
                 nextKeyboardAction: nil
@@ -184,7 +240,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 256),
             style: .dark,
             ignoreSafeArea: true,
-            fileName: "07_ios_keyboard_voice_draft_ready_dark.png"
+            fileName: "07_ios_keyboard_voice_live_recording_dark.png"
         )
 
         // 8. Custom Keyboard — Toggleable Offline English QWERTY (Full Access Off, Light)
@@ -196,7 +252,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: false,
             needsInputModeSwitchKey: true,
-            drafts: snapshotDraftStore
+            channel: snapshotChannel
         )
         try renderiOSSnapshot(
             SmallDiffKeyboardRootView(
@@ -242,7 +298,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             client: SnapshotStubClient(outcome: minimalOutcome),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
-            drafts: snapshotDraftStore
+            channel: snapshotChannel
         )
         minimalModel.tapRefine()
         try await waitUntil(label: "minimal preview") { !minimalModel.sessionState.isLoading }
@@ -296,7 +352,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             client: SnapshotStubClient(outcome: nativeOutcome),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
-            drafts: snapshotDraftStore
+            channel: snapshotChannel
         )
         nativeModel.tapRefine()
         try await waitUntil(label: "native preview") { !nativeModel.sessionState.isLoading }
@@ -327,7 +383,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             client: SnapshotStubClient(outcome: .looksGood),
             hasFullAccess: true,
             needsInputModeSwitchKey: true,
-            drafts: snapshotDraftStore
+            channel: snapshotChannel
         )
         goodModel.tapRefine()
         try await waitUntil(label: "looks good") { !goodModel.sessionState.isLoading }
@@ -346,7 +402,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             fileName: "11_ios_keyboard_looks_good_dark.png"
         )
 
-        // 12. Companion App — Updated Setup Guide with Voice-First Keyboard + Action Button (Dark)
+        // 12. Companion App — Updated Setup Guide for Route A (Dark)
         try renderiOSSnapshot(
             KeyboardSetupGuideView(),
             size: CGSize(width: 393, height: 852),
@@ -359,7 +415,7 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             VoiceDraftView(
                 voiceConfigManager: voiceConfigManager,
                 refineConfigManager: configManager,
-                store: snapshotDraftStore,
+                dictationHost: armedHost,
                 initialPhase: .recording,
                 initialInterimText: "帮我把 SmallDiff 和 QuickNote 的 PR 跑一下测试，然后合并到 main 分支...",
                 initialAudioLevel: 0.78,
@@ -368,6 +424,36 @@ final class SmallDiffiOSSnapshotTests: XCTestCase {
             size: CGSize(width: 393, height: 852),
             style: .dark,
             fileName: "13_ios_saykey_live_streaming_dark.png"
+        )
+
+        // 14. Custom Keyboard — Route A Field-Changed Non-Blind Recovery Card (INV-03, Dark)
+        let recoveryModel = KeyboardStateModel(
+            proxy: offProxy,
+            configManager: configManager,
+            voiceConfigManager: voiceConfigManager,
+            client: SnapshotStubClient(outcome: .looksGood),
+            hasFullAccess: true,
+            needsInputModeSwitchKey: true,
+            channel: snapshotChannel,
+            initialHostState: readyHostState,
+            initialRecoveryTranscript: KeyboardRecoveryTranscript(
+                resultID: 2,
+                text: "跟蓝舟说一下，QuickNote 的 iOS keyboard 先不要 merge。",
+                engineBadge: "Gemini Live · 实时"
+            )
+        )
+        try renderiOSSnapshot(
+            SmallDiffKeyboardRootView(
+                model: recoveryModel,
+                onAdvanceNextKeyboard: {},
+                nextKeyboardTarget: nil,
+                nextKeyboardAction: nil
+            )
+            .background(Color(uiColor: .secondarySystemBackground)),
+            size: CGSize(width: 393, height: 256),
+            style: .dark,
+            ignoreSafeArea: true,
+            fileName: "14_ios_keyboard_voice_recovery_dark.png"
         )
     }
 

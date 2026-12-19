@@ -39,13 +39,13 @@ struct KeyboardSetupGuideView: View {
                     )
                     stepRow(
                         number: 3,
-                        title: "Speak Mixed ZH+EN or Select to Refine",
-                        detail: "Switch to SmallDiff with the Globe key. Tap the big Speak button to dictate Chinese + English together, then tap Insert at Cursor. Select English text anytime to tap Refine."
+                        title: "Arm Mic Once, Speak Directly Inside Any App",
+                        detail: "Switch to SmallDiff with the Globe key. Tap Enable SayKey Mic once, return with ◀ Back, and dictate right inside the keyboard with live captions and 1-tap Undo — no app switching for 5 minutes."
                     )
                     stepRow(
                         number: 4,
-                        title: "Optional: Bind iPhone Action Button",
-                        detail: "In Settings → Action Button → Shortcut, choose “SayKey Voice” for instant 1-press dictation from any app."
+                        title: "Select English to Refine or Voice Edit",
+                        detail: "Highlight any English sentence to tap Refine for inline word diffs, or speak a voice edit while text is selected."
                     )
 
                     Button {
@@ -64,7 +64,7 @@ struct KeyboardSetupGuideView: View {
                 }
 
                 Section("Try It Here") {
-                    Text("Switch to the SmallDiff keyboard with the Globe key to test Voice Pad or select the English line and tap Refine:")
+                    Text("Switch to the SmallDiff keyboard with the Globe key to test instant Voice Pad or select the English line and tap Refine:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextEditor(text: $practiceText)
@@ -74,7 +74,7 @@ struct KeyboardSetupGuideView: View {
 
                 Section("Privacy") {
                     Label("Audio stays in RAM only and is discarded right after transcription.", systemImage: "memorychip")
-                    Label("Shared SayKey drafts expire locally after 90 seconds and insert only once.", systemImage: "timer")
+                    Label("Background keyboard mic automatically pauses after 5 minutes of inactivity, and delivered transcripts are cleared immediately on ACK.", systemImage: "timer")
                     Label("Only selected text is sent after you tap Refine. Password fields are never processed.", systemImage: "lock.shield")
                 }
                 .font(.footnote)

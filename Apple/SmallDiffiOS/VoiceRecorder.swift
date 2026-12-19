@@ -3,100 +3,9 @@ import SwiftUI
 import UIKit
 import SmallDiffCore
 
-/// Thread-safe in-memory PCM16 chunker (16 kHz mono). Never persists audio to disk.
-/// Yields ~100 ms raw PCM16 chunks (`3,200 bytes`) for any `VoiceDictationSession`
-/// (Google Gemini Live 1 or Apple SpeechAnalyzer On-Device).
-private final class PCM16StreamBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var streamBuffer: [Int16] = []
-    private var totalSampleCount: Int = 0
-    private let maxSamples: Int
-    private let streamChunkSampleCount: Int = 1_600 // 100 ms @ 16 kHz
-
-    init(maxDurationSeconds: Int = 60, sampleRate: Int = VoiceAudioFormat.sampleRate) {
-        self.maxSamples = maxDurationSeconds * sampleRate
-        self.streamBuffer.reserveCapacity(streamChunkSampleCount * 2)
-    }
-
-    func append(_ pointer: UnsafePointer<Int16>, count: Int) -> (rms: Float, streamChunk: Data?) {
-        guard count > 0 else { return (0, nil) }
-        let chunk = Array(UnsafeBufferPointer(start: pointer, count: count))
-        let rms = VoiceAudioGate.normalizedRMS(samples: chunk)
-
-        var readyStreamData: Data?
-        lock.lock()
-        let remaining = maxSamples - totalSampleCount
-        if remaining > 0 {
-            let takeCount = min(remaining, chunk.count)
-            let slice = chunk.prefix(takeCount)
-            totalSampleCount += takeCount
-            streamBuffer.append(contentsOf: slice)
-            if streamBuffer.count >= streamChunkSampleCount {
-                readyStreamData = VoicePCM16Codec.encodeLittleEndian(streamBuffer)
-                streamBuffer.removeAll(keepingCapacity: true)
-            }
-        }
-        lock.unlock()
-        return (rms, readyStreamData)
-    }
-
-    func drainRemaining() -> (chunk: Data?, totalSamples: Int) {
-        lock.lock()
-        let leftover = streamBuffer
-        let samples = totalSampleCount
-        streamBuffer.removeAll(keepingCapacity: false)
-        totalSampleCount = 0
-        lock.unlock()
-        let data = leftover.isEmpty ? nil : VoicePCM16Codec.encodeLittleEndian(leftover)
-        return (data, samples)
-    }
-
-    func clear() {
-        lock.lock()
-        streamBuffer.removeAll(keepingCapacity: false)
-        totalSampleCount = 0
-        lock.unlock()
-    }
-}
-
-/// Non-isolated audio tap installer for 16 kHz mono PCM16 capture and RMS meter.
-private func attachUnifiedPCM16Tap(
-    node: AVAudioInputNode,
-    inputFormat: AVAudioFormat,
-    targetFormat: AVAudioFormat,
-    converter: AVAudioConverter,
-    box: PCM16StreamBox,
-    onAudioChunk: @escaping @Sendable (Float, Data?) -> Void
-) {
-    let ratio = targetFormat.sampleRate / max(1.0, inputFormat.sampleRate)
-    node.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
-        let expectedFrames = AVAudioFrameCount(max(64, ceil(Double(buffer.frameLength) * ratio) + 32))
-        guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: expectedFrames) else {
-            return
-        }
-        var consumed = false
-        var conversionError: NSError?
-        let status = converter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            outStatus.pointee = .haveData
-            return buffer
-        }
-        guard status != .error,
-              conversionError == nil,
-              outputBuffer.frameLength > 0,
-              let int16Ptr = outputBuffer.int16ChannelData?[0] else {
-            return
-        }
-        let (rms, streamChunk) = box.append(int16Ptr, count: Int(outputBuffer.frameLength))
-        let scaled = min(1.0, max(0.0, (rms - 0.003) * 5.2))
-        onAudioChunk(scaled, streamChunk)
-    }
-}
-
+/// Foreground SayKey scratchpad recorder for in-app dictation & single-pass voice editing.
+/// Shares `BackgroundAudioHolder` with `SayKeyDictationHost` so foreground recording never
+/// clashes with an armed background keyboard microphone session.
 @MainActor
 final class VoiceRecorder: ObservableObject {
     enum Phase: Equatable {
@@ -118,15 +27,14 @@ final class VoiceRecorder: ObservableObject {
     @Published private(set) var lastLatencyMs: Int?
     @Published var pendingCloudConsentDestination: String?
 
-    var onTranscriptReady: ((String, String) -> Void)?
-
     private let voiceConfigManager: VoiceConfigManager
     private let refineConfigManager: ServiceConfigManager
     private let dictationProvider: any VoiceDictationProvider
+    private let audioHolder: BackgroundAudioHolder
+    private let isBackgroundHostHolding: @MainActor () -> Bool
+    private let isBackgroundHostBusy: @MainActor () -> Bool
 
     private var token: UUID?
-    private var engine: AVAudioEngine?
-    private var streamBox: PCM16StreamBox?
     private var activeConfig: VoiceServiceConfig?
     private var activeSession: (any VoiceDictationSession)?
     private var sessionStartTask: Task<Void, Never>?
@@ -145,6 +53,9 @@ final class VoiceRecorder: ObservableObject {
     init(
         voiceConfigManager: VoiceConfigManager,
         refineConfigManager: ServiceConfigManager,
+        audioHolder: BackgroundAudioHolder = BackgroundAudioHolder(),
+        isBackgroundHostHolding: @escaping @MainActor () -> Bool = { false },
+        isBackgroundHostBusy: @escaping @MainActor () -> Bool = { false },
         connectionTester: any VoiceConnectionTester = GeminiVoiceConnectionTester(),
         dictationProvider: (any VoiceDictationProvider)? = nil,
         initialText: String = "",
@@ -157,6 +68,9 @@ final class VoiceRecorder: ObservableObject {
     ) {
         self.voiceConfigManager = voiceConfigManager
         self.refineConfigManager = refineConfigManager
+        self.audioHolder = audioHolder
+        self.isBackgroundHostHolding = isBackgroundHostHolding
+        self.isBackgroundHostBusy = isBackgroundHostBusy
         self.dictationProvider = dictationProvider ?? AppleOnDeviceDictationSession.makeProvider(connectionTester: connectionTester)
         self.text = initialText
         self.lastProviderBadge = initialProviderBadge
@@ -169,6 +83,12 @@ final class VoiceRecorder: ObservableObject {
 
     func start(onDeviceLocale: String = "zh-CN", editingDraft: Bool = false) {
         guard phase == .idle else { return }
+        if isBackgroundHostBusy() {
+            isErrorMessage = false
+            message = "Keyboard dictation is currently in progress."
+            return
+        }
+
         voiceConfigManager.reloadFromStorage()
         let config = voiceConfigManager.activeConfig
         let trimmedDraft = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -287,69 +207,37 @@ final class VoiceRecorder: ObservableObject {
             guard UIApplication.shared.applicationState == .active else {
                 return cancel("Tap Speak again when SmallDiff is active.", isError: false)
             }
-            beginUnifiedCapture(id: id, session: session)
+            await beginUnifiedCapture(id: id, session: session)
         }
     }
 
-    private func beginUnifiedCapture(id: UUID, session: any VoiceDictationSession) {
-        let audioSession = AVAudioSession.sharedInstance()
-        let audioEngine = AVAudioEngine()
-        do {
-            try audioSession.setCategory(.record, mode: .measurement)
-            try audioSession.setActive(true)
-
-            let inputNode = audioEngine.inputNode
-            let inputFormat = inputNode.outputFormat(forBus: 0)
-            guard inputFormat.channelCount > 0, inputFormat.sampleRate > 0 else {
-                try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-                return cancel("No microphone is available on this device.", isError: true)
-            }
-
-            guard let targetFormat = AVAudioFormat(
-                commonFormat: .pcmFormatInt16,
-                sampleRate: Double(VoiceAudioFormat.sampleRate),
-                channels: 1,
-                interleaved: true
-            ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-                try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-                return cancel("Could not initialize audio format converter.", isError: true)
-            }
-
-            // Start backend session in parallel so mic captures at t=0ms with zero clipped opening syllables.
-            sessionStartTask = Task { [weak self] in
-                do {
-                    try await session.start { [weak self] event in
-                        Task { @MainActor [weak self] in
-                            self?.handleStreamEvent(event, tokenID: id)
-                        }
-                    }
-                } catch let voiceError as VoiceError {
-                    await MainActor.run {
-                        guard let self, self.token == id else { return }
-                        self.sessionStartError = voiceError
-                        self.cancel(voiceError.userMessage, isError: true)
-                    }
-                } catch {
-                    await MainActor.run {
-                        guard let self, self.token == id else { return }
-                        let mapped = VoiceError.webSocketError(error.localizedDescription)
-                        self.sessionStartError = mapped
-                        self.cancel(mapped.userMessage, isError: true)
+    private func beginUnifiedCapture(id: UUID, session: any VoiceDictationSession) async {
+        // Start backend session in parallel so mic captures at t=0ms with zero clipped opening syllables.
+        sessionStartTask = Task { [weak self] in
+            do {
+                try await session.start { [weak self] event in
+                    Task { @MainActor [weak self] in
+                        self?.handleStreamEvent(event, tokenID: id)
                     }
                 }
+            } catch let voiceError as VoiceError {
+                await MainActor.run {
+                    guard let self, self.token == id else { return }
+                    self.sessionStartError = voiceError
+                    self.cancel(voiceError.userMessage, isError: true)
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self, self.token == id else { return }
+                    let mapped = VoiceError.webSocketError(error.localizedDescription)
+                    self.sessionStartError = mapped
+                    self.cancel(mapped.userMessage, isError: true)
+                }
             }
+        }
 
-            let box = PCM16StreamBox(maxDurationSeconds: Self.maxRecordingSeconds)
-            self.streamBox = box
-            self.engine = audioEngine
-
-            attachUnifiedPCM16Tap(
-                node: inputNode,
-                inputFormat: inputFormat,
-                targetFormat: targetFormat,
-                converter: converter,
-                box: box
-            ) { [weak self] level, streamChunk in
+        do {
+            try await audioHolder.beginCapture(maxDurationSeconds: Self.maxRecordingSeconds) { [weak self] level, streamChunk in
                 Task { @MainActor [weak self] in
                     guard let self, self.token == id, self.phase == .recording else { return }
                     self.audioLevel = (self.audioLevel * 0.45) + (level * 0.55)
@@ -360,18 +248,17 @@ final class VoiceRecorder: ObservableObject {
                     }
                 }
             }
-
-            audioEngine.prepare()
-            try audioEngine.start()
-            guard token == id, sessionStartError == nil else {
-                stopAudio()
-                return
-            }
-            phase = .recording
-            startElapsedTimer(id: id)
         } catch {
             cancel("Could not start microphone capture. Check permissions and try again.", isError: true)
+            return
         }
+
+        guard token == id, sessionStartError == nil else {
+            _ = await audioHolder.endCapture(releaseAfter: !isBackgroundHostHolding())
+            return
+        }
+        phase = .recording
+        startElapsedTimer(id: id)
     }
 
     private func handleStreamEvent(_ event: VoiceStreamEvent, tokenID: UUID) {
@@ -406,12 +293,7 @@ final class VoiceRecorder: ObservableObject {
         guard phase == .recording, let id = token else { return }
         timerTask?.cancel()
         timerTask = nil
-        stopAudio()
         audioLevel = 0
-
-        let (leftoverChunk, totalSamples) = streamBox?.drainRemaining() ?? (chunk: nil, totalSamples: 0)
-        streamBox = nil
-        let duration = VoiceAudioFormat.durationSeconds(sampleCount: totalSamples)
 
         guard let session = activeSession, let config = activeConfig else {
             reset()
@@ -421,6 +303,7 @@ final class VoiceRecorder: ObservableObject {
         let sourceTextToEdit = activeSourceTextForEdit
         let pendingStartTask = sessionStartTask
         sessionStartTask = nil
+        let releaseAudioAfter = !isBackgroundHostHolding()
 
         phase = .transcribing
         message = nil
@@ -428,6 +311,9 @@ final class VoiceRecorder: ObservableObject {
 
         transcriptionTask = Task { [weak self] in
             guard let self else { return }
+            let (leftoverChunk, totalSamples) = await self.audioHolder.endCapture(releaseAfter: releaseAudioAfter)
+            let duration = VoiceAudioFormat.durationSeconds(sampleCount: totalSamples)
+
             if let pendingStartTask {
                 await pendingStartTask.value
             }
@@ -455,14 +341,10 @@ final class VoiceRecorder: ObservableObject {
                 }
 
                 self.text = finalOutput
-                let badge = sourceTextToEdit != nil ? "Gemini Voice Edit" : config.engine.shortBadge
-                self.lastProviderBadge = badge
+                self.lastProviderBadge = sourceTextToEdit != nil ? "Gemini Voice Edit" : config.engine.shortBadge
                 self.lastLatencyMs = config.engine.requiresNetwork ? result.latencyMilliseconds : nil
                 self.isErrorMessage = false
                 self.reset()
-                if !finalOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.onTranscriptReady?(finalOutput, badge)
-                }
             } catch let voiceError as VoiceError {
                 guard !Task.isCancelled, self.token == id else { return }
                 if voiceError == .cancelled {
@@ -513,15 +395,9 @@ final class VoiceRecorder: ObservableObject {
         }
     }
 
-    private func stopAudio() {
-        guard let engine else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        self.engine = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }
-
     private func reset() {
+        let wasCapturing = (phase == .recording || phase == .authorizing)
+        let releaseAudioAfter = !isBackgroundHostHolding()
         token = nil
         timerTask?.cancel()
         timerTask = nil
@@ -535,9 +411,12 @@ final class VoiceRecorder: ObservableObject {
         if let session {
             Task { await session.cancel() }
         }
-        stopAudio()
-        streamBox?.clear()
-        streamBox = nil
+        if wasCapturing && !isBackgroundHostBusy() {
+            let holder = audioHolder
+            Task {
+                _ = await holder.endCapture(releaseAfter: releaseAudioAfter)
+            }
+        }
         activeConfig = nil
         activeSourceTextForEdit = nil
         originalText = ""

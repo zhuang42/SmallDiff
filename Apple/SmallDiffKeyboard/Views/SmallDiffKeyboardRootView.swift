@@ -7,20 +7,20 @@ import SmallDiffCore
 
 struct SmallDiffKeyboardRootView: View {
     let model: KeyboardStateModel
-    let onStartVoiceCapture: () -> Void
+    let onOpenContainerURL: (URL) -> Void
     let onAdvanceNextKeyboard: () -> Void
     let nextKeyboardTarget: AnyObject?
     let nextKeyboardAction: Selector?
 
     init(
         model: KeyboardStateModel,
-        onStartVoiceCapture: @escaping () -> Void = {},
+        onOpenContainerURL: @escaping (URL) -> Void = { _ in },
         onAdvanceNextKeyboard: @escaping () -> Void,
         nextKeyboardTarget: AnyObject?,
         nextKeyboardAction: Selector?
     ) {
         self.model = model
-        self.onStartVoiceCapture = onStartVoiceCapture
+        self.onOpenContainerURL = onOpenContainerURL
         self.onAdvanceNextKeyboard = onAdvanceNextKeyboard
         self.nextKeyboardTarget = nextKeyboardTarget
         self.nextKeyboardAction = nextKeyboardAction
@@ -32,10 +32,10 @@ struct SmallDiffKeyboardRootView: View {
 
             if model.sessionState.isVisible {
                 inKeyboardPreviewPanel
-            } else if model.inputMode == .voice || model.previewDraft != nil {
+            } else if model.inputMode == .voice || model.recoveryTranscript != nil {
                 VoicePadView(
                     model: model,
-                    onStartVoiceCapture: onStartVoiceCapture,
+                    onOpenContainerURL: onOpenContainerURL,
                     onSwitchToQWERTY: { model.setInputMode(.qwerty) },
                     onCharacter: { model.typeText($0) },
                     onBackspace: { model.backspace() },
@@ -57,24 +57,7 @@ struct SmallDiffKeyboardRootView: View {
             }
         }
         .padding(.top, 6)
-        .background(keyboardBackdropColor)
-        .task(id: model.availableDraft?.id) {
-            guard let draft = model.availableDraft else { return }
-            let remaining = max(0, draft.expires.timeIntervalSinceNow)
-            guard remaining > 0 else {
-                model.expireDraft(draft.id)
-                return
-            }
-            try? await Task.sleep(for: .seconds(remaining))
-            if !Task.isCancelled { model.expireDraft(draft.id) }
-        }
-    }
-
-    private var keyboardBackdropColor: Color {
-        if #available(iOS 26.0, *) {
-            return .clear
-        }
-        return Color(uiColor: .secondarySystemBackground)
+        .background(Color.clear)
     }
 
     private var isSelectionStale: Bool {
@@ -111,15 +94,21 @@ struct SmallDiffKeyboardRootView: View {
                         .background(Color.orange.opacity(0.18), in: Capsule())
                         .foregroundStyle(.orange)
                 } else if model.inputMode == .qwerty {
-                    // Quick jump back from QWERTY to Voice Pad (or ready voice draft)
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         model.setInputMode(.voice)
                     } label: {
-                        Label(
-                            model.canPreviewDraft ? "Voice Draft" : "Voice",
-                            systemImage: "waveform"
-                        )
+                        HStack(spacing: 4) {
+                            if model.isHostAlive {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Label(
+                                model.recoveryTranscript != nil ? "Review Voice" : "Voice",
+                                systemImage: "waveform"
+                            )
+                        }
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -127,18 +116,19 @@ struct SmallDiffKeyboardRootView: View {
                         .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(.plain)
-                } else if model.previewDraft != nil {
-                    Text("Voice Draft")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
                 } else {
-                    Text(model.voiceEngineBadge)
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.isHostAlive ? Color.green : Color(uiColor: .tertiaryLabel))
+                            .frame(width: 6, height: 6)
+                        Text(model.voiceEngineBadge)
+                            .lineLimit(1)
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                    .foregroundStyle(.secondary)
                 }
 
                 Spacer(minLength: 4)

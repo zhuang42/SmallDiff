@@ -10,7 +10,9 @@ enum SmallDiffiOSTab: Hashable {
 struct ContentView: View {
     let configManager: ServiceConfigManager
     let voiceConfigManager: VoiceConfigManager
+    @ObservedObject var dictationHost: SayKeyDictationHost
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: SmallDiffiOSTab = .sayKey
     @State private var autoStartDictationSignal: UUID?
 
@@ -19,6 +21,7 @@ struct ContentView: View {
             VoiceDraftView(
                 voiceConfigManager: voiceConfigManager,
                 refineConfigManager: configManager,
+                dictationHost: dictationHost,
                 autoStartSignal: $autoStartDictationSignal
             )
             .tabItem {
@@ -42,14 +45,24 @@ struct ContentView: View {
             .tag(SmallDiffiOSTab.models)
         }
         .onOpenURL { url in
-            if VoiceHandoffBridge.isDictateURL(url) {
+            if SayKeyBridgeURL.isDictateURL(url) {
                 selectedTab = .sayKey
-                autoStartDictationSignal = UUID()
+                Task {
+                    await dictationHost.activate(fromKeyboardLaunch: true)
+                }
+            } else if SayKeyBridgeURL.isConsentURL(url) {
+                selectedTab = .sayKey
+                dictationHost.presentCloudConsentIfNeeded()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .smallDiffStartDictation)) { _ in
             selectedTab = .sayKey
             autoStartDictationSignal = UUID()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                dictationHost.renewIdleTimerIfActive()
+            }
         }
     }
 }
@@ -58,21 +71,30 @@ struct ContentView: View {
 struct SmallDiffiOSApp: App {
     private let configManager: ServiceConfigManager
     private let voiceConfigManager: VoiceConfigManager
+    @StateObject private var dictationHost: SayKeyDictationHost
 
     init() {
         let storage = UserDefaultsConfigStorage(suiteName: SharedAppGroup.resolve())
         let secrets = KeychainSecretStore(accessGroup: SharedKeychainAccessGroup.resolve())
-        self.configManager = ServiceConfigManager(
+        let refineManager = ServiceConfigManager(
             storage: storage,
             secretStore: secrets,
             defaultConfig: .iOSDefault,
             client: LLMClient()
         )
-        self.voiceConfigManager = VoiceConfigManager(
+        let voiceManager = VoiceConfigManager(
             storage: storage,
             secretStore: secrets,
             defaultConfig: .iOSDefault,
             connectionTester: GeminiVoiceConnectionTester()
+        )
+        self.configManager = refineManager
+        self.voiceConfigManager = voiceManager
+        self._dictationHost = StateObject(
+            wrappedValue: SayKeyDictationHost(
+                voiceConfigManager: voiceManager,
+                refineConfigManager: refineManager
+            )
         )
     }
 
@@ -80,7 +102,8 @@ struct SmallDiffiOSApp: App {
         WindowGroup {
             ContentView(
                 configManager: configManager,
-                voiceConfigManager: voiceConfigManager
+                voiceConfigManager: voiceConfigManager,
+                dictationHost: dictationHost
             )
         }
     }

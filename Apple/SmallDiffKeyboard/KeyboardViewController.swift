@@ -5,7 +5,7 @@ import SmallDiffCore
 final class KeyboardViewController: UIInputViewController {
     private var model: KeyboardStateModel?
     private var hostingController: UIHostingController<SmallDiffKeyboardRootView>?
-    private var draftDarwinObserver: VoiceDraftDarwinObserver?
+    private var isKeyboardVisible: Bool = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -24,27 +24,29 @@ final class KeyboardViewController: UIInputViewController {
             defaultConfig: .iOSDefault,
             connectionTester: GeminiVoiceConnectionTester()
         )
-        let proxyAdapter = LiveUITextDocumentProxyAdapter { [unowned self] in
-            self.textDocumentProxy
-        }
+        let proxyAdapter = LiveUITextDocumentProxyAdapter(
+            provider: { [unowned self] in self.textDocumentProxy },
+            readyProvider: { [weak self] in
+                guard let self else { return false }
+                return self.isKeyboardVisible && self.viewIfLoaded?.window != nil
+            }
+        )
         let stateModel = KeyboardStateModel(
             proxy: proxyAdapter,
             configManager: configManager,
             voiceConfigManager: voiceConfigManager,
             client: LLMClient(),
             hasFullAccess: hasFullAccess,
-            needsInputModeSwitchKey: needsInputModeSwitchKey
+            needsInputModeSwitchKey: needsInputModeSwitchKey,
+            channel: .shared,
+            enableDarwinObserver: true
         )
         self.model = stateModel
 
-        self.draftDarwinObserver = VoiceDraftDarwinObserver { [weak self] in
-            self?.model?.refreshPendingDraftFromNotification()
-        }
-
         let rootView = SmallDiffKeyboardRootView(
             model: stateModel,
-            onStartVoiceCapture: { [weak self] in
-                self?.openContainerForVoiceDictation()
+            onOpenContainerURL: { [weak self] url in
+                self?.openContainerURL(url)
             },
             onAdvanceNextKeyboard: { [weak self] in
                 self?.advanceToNextInputMode()
@@ -72,7 +74,17 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        model?.refreshOnAppear(
+        isKeyboardVisible = true
+        model?.appear(
+            hasFullAccess: hasFullAccess,
+            needsInputModeSwitchKey: needsInputModeSwitchKey
+        )
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        isKeyboardVisible = true
+        model?.appear(
             hasFullAccess: hasFullAccess,
             needsInputModeSwitchKey: needsInputModeSwitchKey
         )
@@ -80,40 +92,34 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        // Switching away or hiding keyboard immediately cancels in-flight requests so late results never write.
-        model?.handleKeyboardDismissed()
+        isKeyboardVisible = false
+        model?.disappear()
     }
 
     override func selectionWillChange(_ textInput: UITextInput?) {
         super.selectionWillChange(textInput)
-        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
-        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
     override func textWillChange(_ textInput: UITextInput?) {
         super.textWillChange(textInput)
-        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        model?.closeDraft()
         model?.syncSelectionFromProxy()
     }
 
-    /// Opens the SmallDiff SayKey container app via `smalldiff://dictate` so the user can record
-    /// bilingual voice audio with live mic access (blocked inside iOS keyboard extensions)
-    /// and immediately return with the transcript ready to insert.
-    private func openContainerForVoiceDictation() {
+    /// Opens the SmallDiff container app via `smalldiff://dictate` (arm background mic once)
+    /// or `smalldiff://consent` (one-time cloud speech approval).
+    private func openContainerURL(_ url: URL) {
         guard hasFullAccess else { return }
-        let url = VoiceHandoffBridge.dictateURL
         let modernSelector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
