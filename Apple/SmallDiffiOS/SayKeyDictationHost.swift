@@ -17,12 +17,12 @@ import SmallDiffCore
 ///    releases the microphone and clears the orange indicator.
 @MainActor
 final class SayKeyDictationHost: ObservableObject {
-    static let defaultHeartbeatIntervalSeconds: TimeInterval = 1.5
-    static let defaultHeartbeatTTLSeconds: TimeInterval = 4.5
-    static let defaultIdleTimeoutSeconds: TimeInterval = 5 * 60
-    static let defaultResultRetentionSeconds: TimeInterval = 15
-    static let maxRecordingSeconds: Int = 60
-    static let audioLevelPublishIntervalSeconds: TimeInterval = 0.1
+    nonisolated static let defaultHeartbeatIntervalSeconds: TimeInterval = 1.5
+    nonisolated static let defaultHeartbeatTTLSeconds: TimeInterval = 4.5
+    nonisolated static let defaultIdleTimeoutSeconds: TimeInterval = 5 * 60
+    nonisolated static let defaultResultRetentionSeconds: TimeInterval = 15
+    nonisolated static let maxRecordingSeconds: Int = 60
+    nonisolated static let audioLevelPublishIntervalSeconds: TimeInterval = 0.1
 
     @Published private(set) var phase: SayKeyHostState.Phase = .off
     @Published private(set) var idleExpiresAt: Date?

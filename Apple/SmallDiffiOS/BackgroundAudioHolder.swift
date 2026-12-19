@@ -207,7 +207,7 @@ final class LiveIOSAudioEngineController: IOSAudioCaptureControlling, @unchecked
 
     private func processIncomingAudioBuffer(_ buffer: AVAudioPCMBuffer) {
         // Fast idle path: zero allocations and zero resampling while held warm in background.
-        let (activeAccumulator, activeHandler, activeConverter): (PCM16StreamAccumulator, @Sendable (Float, Data?) -> Void, AVAudioConverter)? = stateLock.withLock {
+        let activePipeline: (PCM16StreamAccumulator, @Sendable (Float, Data?) -> Void, AVAudioConverter)? = stateLock.withLock {
             guard isCapturing, let acc = accumulator, let handler = chunkHandler else {
                 return nil
             }
@@ -223,7 +223,7 @@ final class LiveIOSAudioEngineController: IOSAudioCaptureControlling, @unchecked
             return (acc, handler, activeConv)
         }
 
-        guard let (acc, handler, conv) = activeAccumulator else { return }
+        guard let (acc, handler, conv) = activePipeline else { return }
 
         let ratio = targetFormat.sampleRate / max(1.0, buffer.format.sampleRate)
         let expectedFrames = AVAudioFrameCount(max(64, ceil(Double(buffer.frameLength) * ratio) + 32))

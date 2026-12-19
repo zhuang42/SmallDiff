@@ -248,7 +248,7 @@ struct SayKeyBridgeChannel: Sendable {
     init(
         directory: URL?,
         now: @escaping @Sendable () -> Date = { Date() },
-        postSignal: @escaping @Sendable (SayKeyDarwinSignal.Kind) -> Void = SayKeyDarwinSignal.post
+        postSignal: @escaping @Sendable (SayKeyDarwinSignal.Kind) -> Void = { SayKeyDarwinSignal.post($0) }
     ) {
         self.directory = directory
         self.now = now
