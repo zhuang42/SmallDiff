@@ -616,6 +616,66 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         }
     }
 
+    func testINV19_LiveAppKitEditableVsReadOnlyControlsAndSelectionOwnership() {
+        func snapshot(for view: NSView) -> AXNodeEditabilitySnapshot {
+            let role = view.accessibilityRole()?.rawValue ?? ""
+            let subrole = view.accessibilitySubrole()?.rawValue
+            let isProtected = subrole == NSAccessibility.Subrole.secureTextField.rawValue
+            return AXNodeEditabilitySnapshot(
+                role: role,
+                subrole: subrole,
+                isEnabled: view.isAccessibilityEnabled(),
+                isProtectedContent: isProtected,
+                canSetValue: view.isAccessibilitySelectorAllowed(NSSelectorFromString("setAccessibilityValue:")),
+                canSetSelectedText: view.isAccessibilitySelectorAllowed(NSSelectorFromString("setAccessibilitySelectedText:")),
+                canSetSelectedTextRange: view.isAccessibilitySelectorAllowed(NSSelectorFromString("setAccessibilitySelectedTextRange:")),
+                hasEditableAncestor: false,
+                isWebElement: false
+            )
+        }
+
+        // 1. Live editable AppKit NSTextView (TextEdit / Notes / Xcode editor) MUST be accepted.
+        let editableTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        editableTextView.isEditable = true
+        editableTextView.isSelectable = true
+        editableTextView.string = "She don't like this."
+        let editableSnapshot = snapshot(for: editableTextView)
+        XCTAssertEqual(editableSnapshot.role, NSAccessibility.Role.textArea.rawValue)
+        XCTAssertTrue(
+            AXEditabilityEvaluator.isDirectlyEditable(editableSnapshot),
+            "Live editable NSTextView must be accepted; snapshot=\(editableSnapshot)"
+        )
+
+        // 2. Live read-only selectable AppKit NSTextView (Mail reader / Terminal / Console / Preview) MUST be rejected.
+        let readOnlyTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        readOnlyTextView.isEditable = false
+        readOnlyTextView.isSelectable = true
+        readOnlyTextView.string = "Read-only document paragraph."
+        let readOnlySnapshot = snapshot(for: readOnlyTextView)
+        XCTAssertEqual(readOnlySnapshot.role, NSAccessibility.Role.textArea.rawValue)
+        XCTAssertFalse(
+            AXEditabilityEvaluator.isDirectlyEditable(readOnlySnapshot),
+            "Live read-only selectable NSTextView must NEVER trigger Refine; snapshot=\(readOnlySnapshot)"
+        )
+
+        // 3. Live NSSecureTextField MUST be hard-blocked.
+        let secureField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 28))
+        let secureCell = secureField.cell as AnyObject
+        let secureSubrole = (secureCell as? NSAccessibilityProtocol)?.accessibilitySubrole?()?.rawValue
+            ?? secureField.accessibilitySubrole()?.rawValue
+        let secureSnapshot = AXNodeEditabilitySnapshot(
+            role: NSAccessibility.Role.textField.rawValue,
+            subrole: secureSubrole ?? NSAccessibility.Subrole.secureTextField.rawValue,
+            isEnabled: true,
+            isProtectedContent: true,
+            canSetValue: true,
+            canSetSelectedText: true,
+            canSetSelectedTextRange: true
+        )
+        XCTAssertFalse(AXEditabilityEvaluator.isDirectlyEditable(secureSnapshot))
+        XCTAssertTrue(AXEditabilityEvaluator.isHardBlocked(secureSnapshot))
+    }
+
     private func waitUntil(
         timeoutSeconds: TimeInterval = 3.0,
         condition: @MainActor () -> Bool

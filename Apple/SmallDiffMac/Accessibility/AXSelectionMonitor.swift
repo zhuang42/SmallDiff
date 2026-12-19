@@ -160,13 +160,6 @@ final class AXSelectionMonitor {
         "com.openai.chat"
     ]
 
-    private static let editableRoles: Set<String> = [
-        kAXTextAreaRole as String,
-        kAXTextFieldRole as String,
-        kAXComboBoxRole as String,
-        "AXSearchField"
-    ]
-
     private struct ProbeContext {
         let frontmostPID: pid_t?
         let frontmostBundleID: String?
@@ -1208,7 +1201,8 @@ final class AXSelectionMonitor {
             }
         }
 
-        // Ensure target element is an editable text input (strictly reject read-only webpages/static text).
+        // Ensure target element is strictly an editable text input box (rejects read-only webpages,
+        // links, static text, disabled/readonly inputs, non-text ARIA widgets, and read-only NSTextView).
         guard let editableHost = resolveEditableElement(from: element, role: role) else {
             if enableWebAccessibilityOnce(pid: pid) {
                 scheduleRefresh(delayMilliseconds: 200)
@@ -1216,44 +1210,122 @@ final class AXSelectionMonitor {
             return .notEditable(role: role)
         }
 
-        // Read selection text from the focused element (falling back to the editable container ancestor
-        // for Chromium/Electron Lexical/ProseMirror/Slate editors where focus sits on a child AXGroup/AXStaticText).
-        // IMPORTANT: Do NOT bail out early if `kAXSelectedTextRangeAttribute` reports length 0 —
-        // Chromium contenteditable editors often report `{0, 0}` on AXSelectedTextRange while exposing
-        // the true highlight via `AXSelectedText` or `AXSelectedTextMarkerRange`.
+        // Read selection range, direct element-scoped `AXSelectedText`, and web `AXSelectedTextMarkerRange`.
+        // IMPORTANT: In Chromium (`browser_accessibility_cocoa.mm`), `AXSelectedText` checks
+        // `HasVisibleCaretOrSelection()` (element-scoped), whereas `AXSelectedTextMarkerRange` returns the
+        // ENTIRE webpage's selection (`GetUnignoredSelection()`) even when DOM focus remains on a search box
+        // `<textarea>` while the user highlights a read-only Google Search result link below it.
+        // We therefore map BOTH marker endpoints back to their owning DOM elements via `AXUIElementForTextMarker`
+        // and reject unless the actual selection endpoints live inside editable input box(es).
         let rawRange = Self.copyRangeAttribute(element, attribute: kAXSelectedTextRangeAttribute as CFString)
             ?? Self.copyRangeAttribute(editableHost, attribute: kAXSelectedTextRangeAttribute as CFString)
         let effectiveRange: CFRange? = (rawRange?.length ?? 0) > 0 ? rawRange : nil
 
+        let directSelectedText = Self.nonEmptyDirectSelectedText(from: element)
+            ?? Self.nonEmptyDirectSelectedText(from: editableHost)
+
         let markerRange = Self.copyAnyAttribute(element, attribute: "AXSelectedTextMarkerRange" as CFString)
             ?? Self.copyAnyAttribute(editableHost, attribute: "AXSelectedTextMarkerRange" as CFString)
 
-        let rawSelectedText = Self.nonEmptySelectedText(from: element, markerRange: markerRange)
-            ?? Self.nonEmptySelectedText(from: editableHost, markerRange: markerRange)
+        var verifiedMarkerHost: AXUIElement?
+        var rejectedMarkerRole: String?
+        let startEndpointEditable: Bool?
+        let endEndpointEditable: Bool?
+
+        if let markerRange,
+           let endpoints = Self.copyTextMarkerEndpoints(
+               from: markerRange,
+               element: element,
+               fallbackHost: editableHost
+           ) {
+            let startElement = Self.copyElementForTextMarker(element, marker: endpoints.start)
+                ?? Self.copyElementForTextMarker(editableHost, marker: endpoints.start)
+            let endElement = Self.copyElementForTextMarker(element, marker: endpoints.end)
+                ?? Self.copyElementForTextMarker(editableHost, marker: endpoints.end)
+
+            if let startElement {
+                AXUIElementSetMessagingTimeout(startElement, 0.25)
+                if isSecureTextElement(startElement) {
+                    return .secureField
+                }
+                let startRole = Self.copyStringAttribute(startElement, attribute: kAXRoleAttribute as CFString) ?? ""
+                if let resolvedStart = resolveEditableElement(from: startElement, role: startRole) {
+                    startEndpointEditable = true
+                    verifiedMarkerHost = resolvedStart
+                } else {
+                    startEndpointEditable = false
+                    rejectedMarkerRole = startRole
+                }
+            } else {
+                startEndpointEditable = nil
+            }
+
+            if let endElement {
+                AXUIElementSetMessagingTimeout(endElement, 0.25)
+                if isSecureTextElement(endElement) {
+                    return .secureField
+                }
+                let endRole = Self.copyStringAttribute(endElement, attribute: kAXRoleAttribute as CFString) ?? ""
+                if resolveEditableElement(from: endElement, role: endRole) != nil {
+                    endEndpointEditable = true
+                } else {
+                    endEndpointEditable = false
+                    rejectedMarkerRole = rejectedMarkerRole ?? endRole
+                }
+            } else {
+                endEndpointEditable = nil
+            }
+        } else {
+            startEndpointEditable = nil
+            endEndpointEditable = nil
+        }
+
+        let ownership = AXEditabilityEvaluator.evaluateMarkerRangeOwnership(
+            hasDirectSelectedText: directSelectedText != nil,
+            hasMarkerRange: markerRange != nil,
+            startEndpointEditable: startEndpointEditable,
+            endEndpointEditable: endEndpointEditable
+        )
+
+        let rawSelectedText: String?
+        switch ownership {
+        case .rejected:
+            return .notEditable(role: rejectedMarkerRole ?? role)
+        case .verifiedEditable:
+            rawSelectedText = directSelectedText
+                ?? markerRange.flatMap {
+                    Self.nonEmptyMarkerSelectedText(from: element, markerRange: $0)
+                        ?? Self.nonEmptyMarkerSelectedText(from: editableHost, markerRange: $0)
+                }
+        case .allowDirectTextOnly:
+            rawSelectedText = directSelectedText
+        }
 
         guard let selectedText = rawSelectedText,
               !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .noSelection
         }
 
+        let resolvedHost = verifiedMarkerHost ?? editableHost
+
         // Compute a local-only SHA-256 digest of the field value for staleness verification (never transmitted).
-        let valueString = Self.copyStringAttribute(editableHost, attribute: kAXValueAttribute as CFString)
+        let valueString = Self.copyStringAttribute(resolvedHost, attribute: kAXValueAttribute as CFString)
             ?? Self.copyStringAttribute(element, attribute: kAXValueAttribute as CFString)
         let valueDigest = SelectionAnchor.localDigest(valueString)
 
-        // Prefer exact selection bounds (range or marker range). Avoid huge whole-editor element frames so
+        // Prefer exact selection bounds (range or verified marker range). Avoid huge whole-editor element frames so
         // FloatingPanelController falls back to mouse location right beside the highlighted text.
         let exactBoundsQuartz = effectiveRange.flatMap {
-            Self.copyBoundsForRange(element, range: $0) ?? Self.copyBoundsForRange(editableHost, range: $0)
-        } ?? markerRange.flatMap {
+            Self.copyBoundsForRange(element, range: $0) ?? Self.copyBoundsForRange(resolvedHost, range: $0)
+        } ?? (ownership == .verifiedEditable ? markerRange : nil).flatMap {
             Self.copyBoundsForTextMarkerRange(element, markerRange: $0)
-                ?? Self.copyBoundsForTextMarkerRange(editableHost, markerRange: $0)
+                ?? Self.copyBoundsForTextMarkerRange(resolvedHost, markerRange: $0)
         }
 
         let boundsAppKit: CGRect?
         if let exactBoundsQuartz {
             boundsAppKit = Self.convertQuartzRectToAppKit(exactBoundsQuartz, primaryScreenHeight: context.primaryScreenHeight)
-        } else if let frame = Self.copyElementFrame(editableHost) ?? Self.copyElementFrame(element), frame.height <= 96 {
+        } else if let frame = Self.copyElementFrame(resolvedHost) ?? Self.copyElementFrame(element), frame.height <= 96 {
             // Single-line and compact chat composer inputs have an accurate frame right around the highlighted text.
             boundsAppKit = Self.convertQuartzRectToAppKit(frame, primaryScreenHeight: context.primaryScreenHeight)
         } else {
@@ -1264,7 +1336,7 @@ final class AXSelectionMonitor {
             MacSelectionSnapshot(
                 pid: pid,
                 bundleIdentifier: context.frontmostBundleID,
-                element: editableHost,
+                element: resolvedHost,
                 selectedRange: effectiveRange,
                 markerRangeHash: nil,
                 selectedText: selectedText,
@@ -1274,13 +1346,16 @@ final class AXSelectionMonitor {
         )
     }
 
-    private static func nonEmptySelectedText(from element: AXUIElement, markerRange: CFTypeRef?) -> String? {
+    private static func nonEmptyDirectSelectedText(from element: AXUIElement) -> String? {
         if let direct = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString),
            !direct.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return direct
         }
-        if let markerRange,
-           let fromMarker = copyStringForTextMarkerRange(element, markerRange: markerRange),
+        return nil
+    }
+
+    private static func nonEmptyMarkerSelectedText(from element: AXUIElement, markerRange: CFTypeRef) -> String? {
+        if let fromMarker = copyStringForTextMarkerRange(element, markerRange: markerRange),
            !fromMarker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return fromMarker
         }
@@ -1300,7 +1375,7 @@ final class AXSelectionMonitor {
         if focusStatus == .success,
            let focusedRef,
            CFGetTypeID(focusedRef) == AXUIElementGetTypeID() {
-            return unsafeBitCast(focusedRef, to: AXUIElement.self)
+            return Self.resolveFocusedLeaf(from: unsafeBitCast(focusedRef, to: AXUIElement.self))
         }
 
         // Fallback to system-wide focused UI element (verifying it belongs to the frontmost app).
@@ -1317,18 +1392,53 @@ final class AXSelectionMonitor {
         guard AXUIElementGetPid(sysElement, &elementPID) == .success, elementPID == pid else {
             return nil
         }
-        return sysElement
+        return Self.resolveFocusedLeaf(from: sysElement)
+    }
+
+    /// Follows explicit `kAXFocusedUIElementAttribute` hops on container proxies (e.g. `WKWebView`
+    /// remote `AXWebArea` focus proxies) without ever descending into arbitrary children.
+    private static func resolveFocusedLeaf(from element: AXUIElement) -> AXUIElement {
+        let containerRoles: Set<String> = [
+            "AXWebArea",
+            kAXScrollAreaRole as String,
+            kAXGroupRole as String,
+            kAXSplitGroupRole as String
+        ]
+        var current = element
+        var visited: [AXUIElement] = [element]
+        for _ in 0..<6 {
+            let role = copyStringAttribute(current, attribute: kAXRoleAttribute as CFString) ?? ""
+            guard containerRoles.contains(role),
+                  let next = copyElementAttribute(current, attribute: kAXFocusedUIElementAttribute as CFString),
+                  !visited.contains(where: { CFEqual($0, next) }) else {
+                break
+            }
+            visited.append(next)
+            current = next
+        }
+        return current
     }
 
     private func isSecureTextElement(_ element: AXUIElement) -> Bool {
         var current: AXUIElement? = element
         for _ in 0..<5 {
             guard let node = current else { break }
-            if let subrole = Self.copyStringAttribute(node, attribute: kAXSubroleAttribute as CFString),
-               subrole == (kAXSecureTextFieldSubrole as String) {
+            if Self.isProtectedNode(node) {
                 return true
             }
             current = Self.copyElementAttribute(node, attribute: kAXParentAttribute as CFString)
+        }
+        return false
+    }
+
+    private static func isProtectedNode(_ node: AXUIElement) -> Bool {
+        if let subrole = copyStringAttribute(node, attribute: kAXSubroleAttribute as CFString),
+           subrole == (kAXSecureTextFieldSubrole as String) {
+            return true
+        }
+        if copyBoolAttribute(node, attribute: "AXProtectedContent" as CFString) == true
+            || copyBoolAttribute(node, attribute: "AXContainsProtectedContent" as CFString) == true {
+            return true
         }
         return false
     }
@@ -1338,26 +1448,50 @@ final class AXSelectionMonitor {
     }
 
     /// Resolves the editable host element for `element` (returning `element` itself or its nearest
-    /// editable ancestor up to 6 levels up for Chromium/Electron Lexical/ProseMirror contenteditable editors).
-    /// Strictly returns `nil` for read-only webpages and static text.
-    private func resolveEditableElement(from element: AXUIElement, role: String) -> AXUIElement? {
-        if isDirectlyEditableNode(element, role: role) {
+    /// validated editable ancestor up to 6 levels up for Chromium/WebKit `contenteditable` editors).
+    /// Strictly returns `nil` for read-only webpages, links, static text, disabled/readonly inputs,
+    /// non-text ARIA widgets, and read-only native `NSTextView`/`NSTextField` controls.
+    func resolveEditableElement(from element: AXUIElement, role: String) -> AXUIElement? {
+        guard !isSecureTextElement(element) else {
+            return nil
+        }
+
+        let (snapshot, editableAncestor) = Self.readEditabilitySnapshot(for: element, knownRole: role)
+        if AXEditabilityEvaluator.isHardBlocked(snapshot) {
+            return nil
+        }
+        if AXEditabilityEvaluator.isDirectlyEditable(snapshot) {
             return element
         }
 
-        if let editableAncestor = Self.copyElementAttribute(element, attribute: "AXEditableAncestor" as CFString) {
-            return editableAncestor
+        // Check WebKit/Chromium editable-ancestor relations, strictly validating the resolved ancestor.
+        var ancestorCandidates: [AXUIElement] = []
+        if let editableAncestor, !CFEqual(editableAncestor, element) {
+            ancestorCandidates.append(editableAncestor)
+        }
+        if let highestEditable = Self.copyElementAttribute(element, attribute: "AXHighestEditableAncestor" as CFString),
+           !CFEqual(highestEditable, element),
+           !ancestorCandidates.contains(where: { CFEqual($0, highestEditable) }) {
+            ancestorCandidates.append(highestEditable)
+        }
+        for candidate in ancestorCandidates {
+            if isValidatedEditableHost(candidate) {
+                return candidate
+            }
         }
 
         var parent = Self.copyElementAttribute(element, attribute: kAXParentAttribute as CFString)
         for _ in 0..<6 {
             guard let node = parent else { break }
             let parentRole = Self.copyStringAttribute(node, attribute: kAXRoleAttribute as CFString) ?? ""
-            if parentRole == "AXWebArea" || parentRole == (kAXWindowRole as String) || parentRole == (kAXApplicationRole as String) {
+            if parentRole == (kAXWindowRole as String) || parentRole == (kAXApplicationRole as String) {
                 break
             }
-            if isDirectlyEditableNode(node, role: parentRole) {
+            if isValidatedEditableHost(node, knownRole: parentRole) {
                 return node
+            }
+            if parentRole == "AXWebArea" {
+                break
             }
             parent = Self.copyElementAttribute(node, attribute: kAXParentAttribute as CFString)
         }
@@ -1365,30 +1499,96 @@ final class AXSelectionMonitor {
         return nil
     }
 
-    private func isDirectlyEditableNode(_ node: AXUIElement, role: String) -> Bool {
-        if Self.copyBoolAttribute(node, attribute: "AXReadOnly" as CFString) == true {
+    private func isValidatedEditableHost(_ node: AXUIElement, knownRole: String? = nil) -> Bool {
+        guard !isSecureTextElement(node) else {
             return false
         }
-        let canSetSelectedText = Self.isAttributeSettable(node, attribute: kAXSelectedTextAttribute as CFString)
-        let canSetValue = Self.isAttributeSettable(node, attribute: kAXValueAttribute as CFString)
-        let isMarkedEditable = Self.copyBoolAttribute(node, attribute: "AXEditable" as CFString) == true
-        let isEditableRole = Self.editableRoles.contains(role)
+        let (snapshot, _) = Self.readEditabilitySnapshot(for: node, knownRole: knownRole)
+        return AXEditabilityEvaluator.isDirectlyEditable(snapshot)
+    }
 
-        if canSetSelectedText || isMarkedEditable {
-            return true
+    static func readEditabilitySnapshot(
+        for node: AXUIElement,
+        knownRole: String? = nil
+    ) -> (snapshot: AXNodeEditabilitySnapshot, editableAncestor: AXUIElement?) {
+        let role = knownRole ?? (copyStringAttribute(node, attribute: kAXRoleAttribute as CFString) ?? "")
+        let subrole = copyStringAttribute(node, attribute: kAXSubroleAttribute as CFString)
+        let isProtected = (subrole == (kAXSecureTextFieldSubrole as String))
+            || copyBoolAttribute(node, attribute: "AXProtectedContent" as CFString) == true
+            || copyBoolAttribute(node, attribute: "AXContainsProtectedContent" as CFString) == true
+        let isEnabled = copyBoolAttribute(node, attribute: kAXEnabledAttribute as CFString)
+        let isReadOnly = copyBoolAttribute(node, attribute: "AXReadOnly" as CFString)
+
+        let axEditable = copyBoolAttribute(node, attribute: "AXEditable" as CFString)
+        let axIsEditable = copyBoolAttribute(node, attribute: "AXIsEditable" as CFString)
+        let isEditableAttribute: Bool?
+        if axEditable == false || axIsEditable == false {
+            isEditableAttribute = false
+        } else {
+            isEditableAttribute = axEditable ?? axIsEditable
         }
-        if isEditableRole {
-            if canSetValue {
-                return true
-            }
-            // Electron/Chromium contenteditable chat inputs often expose role=AXTextArea with AXEnabled=true
-            // while reporting AXValue/AXSelectedText as non-settable over IPC (verified Cmd+V still works cleanly).
-            let isEnabled = Self.copyBoolAttribute(node, attribute: kAXEnabledAttribute as CFString) ?? true
-            if isEnabled {
-                return true
-            }
+
+        let editableAncestor = copyElementAttribute(node, attribute: "AXEditableAncestor" as CFString)
+
+        // Skip expensive cross-process setter & DOM probes on hard-blocked nodes or non-input roles
+        // (such as `AXLink`, `AXStaticText`, `AXHeading`, `AXButton`, `AXTable`, `AXList`, `AXImage`).
+        let isCandidateContainerRole = AXEditabilityEvaluator.primaryTextInputRoles.contains(role)
+            || role == "AXWebArea"
+            || role == (kAXGroupRole as String)
+
+        let hardBlocked = isProtected
+            || isEnabled == false
+            || isReadOnly == true
+            || isEditableAttribute == false
+
+        guard isCandidateContainerRole && !hardBlocked else {
+            return (
+                AXNodeEditabilitySnapshot(
+                    role: role,
+                    subrole: subrole,
+                    isEnabled: isEnabled,
+                    isReadOnly: isReadOnly,
+                    isEditableAttribute: isEditableAttribute,
+                    isProtectedContent: isProtected,
+                    hasEditableAncestor: editableAncestor != nil,
+                    isWebElement: editableAncestor != nil
+                ),
+                editableAncestor
+            )
         }
-        return false
+
+        let canSetValue = isAttributeSettable(node, attribute: kAXValueAttribute as CFString)
+        let canSetSelectedText = isAttributeSettable(node, attribute: kAXSelectedTextAttribute as CFString)
+        let canSetSelectedTextRange = isAttributeSettable(node, attribute: kAXSelectedTextRangeAttribute as CFString)
+
+        // Only probe DOM markers when `AXValue` is not settable and `AXEditableAncestor` wasn't present,
+        // avoiding extra IPC on normal AppKit inputs and editable web `<input>`/`<textarea>` controls.
+        let isWebElement: Bool
+        if editableAncestor != nil || role == "AXWebArea" {
+            isWebElement = true
+        } else if !canSetValue && isEditableAttribute != true {
+            isWebElement = copyAnyAttribute(node, attribute: "AXDOMIdentifier" as CFString) != nil
+                || copyAnyAttribute(node, attribute: "AXDOMClassList" as CFString) != nil
+        } else {
+            isWebElement = false
+        }
+
+        return (
+            AXNodeEditabilitySnapshot(
+                role: role,
+                subrole: subrole,
+                isEnabled: isEnabled,
+                isReadOnly: isReadOnly,
+                isEditableAttribute: isEditableAttribute,
+                isProtectedContent: isProtected,
+                canSetValue: canSetValue,
+                canSetSelectedText: canSetSelectedText,
+                canSetSelectedTextRange: canSetSelectedTextRange,
+                hasEditableAncestor: editableAncestor != nil,
+                isWebElement: isWebElement
+            ),
+            editableAncestor
+        )
     }
 
     private static func copyAnyAttribute(_ element: AXUIElement, attribute: CFString) -> CFTypeRef? {
@@ -1434,16 +1634,70 @@ final class AXSelectionMonitor {
         return range
     }
 
-    private static func copyStringForTextMarkerRange(_ element: AXUIElement, markerRange: CFTypeRef) -> String? {
-        var out: CFTypeRef?
-        let status = AXUIElementCopyParameterizedAttributeValue(
+    private static func copyTextMarkerEndpoints(
+        from markerRange: CFTypeRef,
+        element: AXUIElement,
+        fallbackHost: AXUIElement
+    ) -> (start: CFTypeRef, end: CFTypeRef)? {
+        if CFGetTypeID(markerRange) == AXTextMarkerRangeGetTypeID() {
+            let typedRange = unsafeBitCast(markerRange, to: AXTextMarkerRange.self)
+            let start = AXTextMarkerRangeCopyStartMarker(typedRange)
+            let end = AXTextMarkerRangeCopyEndMarker(typedRange)
+            return (start, end)
+        }
+
+        // Parameterized query for engines exposing marker endpoints via WebKit/Chromium attributes.
+        let start = copyParameterizedAttribute(
             element,
-            "AXStringForTextMarkerRange" as CFString,
-            markerRange,
-            &out
+            attribute: "AXStartTextMarkerForTextMarkerRange" as CFString,
+            parameter: markerRange
+        ) ?? copyParameterizedAttribute(
+            fallbackHost,
+            attribute: "AXStartTextMarkerForTextMarkerRange" as CFString,
+            parameter: markerRange
         )
+        let end = copyParameterizedAttribute(
+            element,
+            attribute: "AXEndTextMarkerForTextMarkerRange" as CFString,
+            parameter: markerRange
+        ) ?? copyParameterizedAttribute(
+            fallbackHost,
+            attribute: "AXEndTextMarkerForTextMarkerRange" as CFString,
+            parameter: markerRange
+        )
+        guard let start, let end else { return nil }
+        return (start, end)
+    }
+
+    private static func copyElementForTextMarker(_ element: AXUIElement, marker: CFTypeRef) -> AXUIElement? {
+        guard let out = copyParameterizedAttribute(
+            element,
+            attribute: "AXUIElementForTextMarker" as CFString,
+            parameter: marker
+        ),
+        CFGetTypeID(out) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return unsafeBitCast(out, to: AXUIElement.self)
+    }
+
+    private static func copyParameterizedAttribute(
+        _ element: AXUIElement,
+        attribute: CFString,
+        parameter: CFTypeRef
+    ) -> CFTypeRef? {
+        var out: CFTypeRef?
+        let status = AXUIElementCopyParameterizedAttributeValue(element, attribute, parameter, &out)
         guard status == .success else { return nil }
-        return out as? String
+        return out
+    }
+
+    private static func copyStringForTextMarkerRange(_ element: AXUIElement, markerRange: CFTypeRef) -> String? {
+        copyParameterizedAttribute(
+            element,
+            attribute: "AXStringForTextMarkerRange" as CFString,
+            parameter: markerRange
+        ) as? String
     }
 
     private static func copyBoundsForRange(_ element: AXUIElement, range: CFRange) -> CGRect? {
