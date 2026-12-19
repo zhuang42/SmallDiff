@@ -660,8 +660,7 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
 
         // 3. Live NSSecureTextField MUST be hard-blocked.
         let secureField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 28))
-        let secureCell = secureField.cell as AnyObject
-        let secureSubrole = (secureCell as? NSAccessibilityProtocol)?.accessibilitySubrole?()?.rawValue
+        let secureSubrole = secureField.cell?.accessibilitySubrole()?.rawValue
             ?? secureField.accessibilitySubrole()?.rawValue
         let secureSnapshot = AXNodeEditabilitySnapshot(
             role: NSAccessibility.Role.textField.rawValue,
