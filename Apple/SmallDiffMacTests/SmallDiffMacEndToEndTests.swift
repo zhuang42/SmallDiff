@@ -622,11 +622,15 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
             let subrole = view.accessibilitySubrole()?.rawValue
             let isProtected = subrole == NSAccessibility.Subrole.secureTextField.rawValue
             // Mirror real cross-process AXUIElementCopyAttributeValue(node, kAXEnabledAttribute):
-            // NSView's default isAccessibilityEnabled() returns false when AXEnabled is unsupported
-            // (e.g. NSTextView inherits from NSView, not NSControl), whereas AXUIElement returns
-            // kAXErrorAttributeUnsupported (nil) whenever isAccessibilitySelectorAllowed is false.
-            let enabledSelector = NSSelectorFromString("isAccessibilityEnabled")
-            let isEnabled: Bool? = view.isAccessibilitySelectorAllowed(enabledSelector)
+            // Only read AXEnabled when the view actually advertises AXEnabled in its accessibility
+            // attribute list (NSControl/NSTextField exposes AXEnabled; NSTextView inherits from
+            // NSView and returns kAXErrorAttributeUnsupported -> nil over AX IPC, while calling
+            // isAccessibilityEnabled() directly in-process returns NSView's unimplemented default false).
+            let supportedAttributes = (
+                view.perform(NSSelectorFromString("accessibilityAttributeNames"))?
+                    .takeUnretainedValue() as? [String]
+            ) ?? []
+            let isEnabled: Bool? = supportedAttributes.contains(NSAccessibility.Attribute.enabled.rawValue)
                 ? view.isAccessibilityEnabled()
                 : nil
             return AXNodeEditabilitySnapshot(
@@ -642,11 +646,19 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
             )
         }
 
-        // 1. Live editable AppKit NSTextView (TextEdit / Notes / Xcode editor) MUST be accepted.
+        // 1. Live editable AppKit NSTextView hosted in a window (TextEdit / Notes / Xcode editor) MUST be accepted.
+        let editableWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let editableTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
         editableTextView.isEditable = true
         editableTextView.isSelectable = true
         editableTextView.string = "She don't like this."
+        editableWindow.contentView = editableTextView
+        editableWindow.makeFirstResponder(editableTextView)
         let editableSnapshot = snapshot(for: editableTextView)
         XCTAssertEqual(editableSnapshot.role, NSAccessibility.Role.textArea.rawValue)
         XCTAssertTrue(
@@ -655,10 +667,18 @@ final class SmallDiffMacEndToEndTests: XCTestCase {
         )
 
         // 2. Live read-only selectable AppKit NSTextView (Mail reader / Terminal / Console / Preview) MUST be rejected.
+        let readOnlyWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
         let readOnlyTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
         readOnlyTextView.isEditable = false
         readOnlyTextView.isSelectable = true
         readOnlyTextView.string = "Read-only document paragraph."
+        readOnlyWindow.contentView = readOnlyTextView
+        readOnlyWindow.makeFirstResponder(readOnlyTextView)
         let readOnlySnapshot = snapshot(for: readOnlyTextView)
         XCTAssertEqual(readOnlySnapshot.role, NSAccessibility.Role.textArea.rawValue)
         XCTAssertFalse(
